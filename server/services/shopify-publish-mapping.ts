@@ -36,6 +36,24 @@ export function buildSeoInput(product: {
   return Object.keys(seo).length > 0 ? seo : null;
 }
 
+/**
+ * SEO decision "B" (Speedy/Willabor, 2026-12-05): Shopify wins, per field.
+ * A field is written only when it is empty on Shopify; a live value (often
+ * hand-edited) is never replaced. `live` is the product's current `seo` read
+ * just before the update.
+ */
+export function decideSeoWrite(
+  local: ShopifySeoInput | null,
+  live: { title?: string | null; description?: string | null },
+): ShopifySeoInput | null {
+  if (!local) return null;
+  const isEmpty = (v: string | null | undefined) => !v || v.trim() === "";
+  const out: ShopifySeoInput = {};
+  if (local.title && isEmpty(live.title)) out.title = local.title;
+  if (local.description && isEmpty(live.description)) out.description = local.description;
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 export type ShopifyRestWeightUnit = "lb" | "oz" | "g" | "kg";
 
 const WEIGHT_UNIT_ALIASES: Record<string, ShopifyRestWeightUnit> = {

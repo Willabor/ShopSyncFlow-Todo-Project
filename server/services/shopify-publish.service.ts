@@ -21,7 +21,7 @@ import { eq, and, inArray, sql, isNotNull } from "drizzle-orm";
 import * as fs from "fs";
 import * as path from "path";
 import { SIZE_ORDER } from "../../shared/size-utils";
-import { buildSeoInput, buildVariantWeight } from "./shopify-publish-mapping";
+import { buildSeoInput, buildVariantWeight, decideSeoWrite } from "./shopify-publish-mapping";
 import { readImageAlts, altForImage } from "@shared/image-alts";
 
 interface ShopifyProductInput {
@@ -1098,6 +1098,12 @@ export class ShopifyPublishService {
   /**
    * Set the product's search-engine title/description through the GraphQL
    * `seo` input (Shopify stores these as global.title_tag / global.description_tag).
+   *
+   * Decision B: Shopify wins, per field. The live `seo` is read first and only
+   * the empty fields are written, so a live (often hand-edited) SEO title or
+   * description is never replaced. If the read fails, nothing is written
+   * (fail closed) and a warning is returned.
+   *
    * Non-blocking like the category sync, but a failure is returned as a warning
    * so the caller can surface it instead of reporting a clean publish.
    */
@@ -1105,12 +1111,27 @@ export class ShopifyPublishService {
     product: Product,
     shopifyProductId: string
   ): Promise<string | null> {
-    const seo = buildSeoInput(product);
-    if (!seo) return null;
+    const local = buildSeoInput(product);
+    if (!local) return null;
 
     const shopifyGid = shopifyProductId.startsWith("gid://")
       ? shopifyProductId
       : `gid://shopify/Product/${shopifyProductId}`;
+
+    let seo;
+    try {
+      const live = await this.makeGraphQLRequest<{
+        product: { seo: { title: string | null; description: string | null } | null } | null;
+      }>(`query ProductSeo($id: ID!) { product(id: $id) { seo { title description } } }`, { id: shopifyGid });
+      if (!live.product) {
+        return "SEO title/description not saved on Shopify: product not found when reading its current SEO";
+      }
+      seo = decideSeoWrite(local, live.product.seo ?? {});
+    } catch (error) {
+      console.warn(`[SeoSync] Could not read live SEO for product ${product.id}; not writing SEO:`, error);
+      return `SEO title/description not saved on Shopify: could not read the current SEO (${error instanceof Error ? error.message : String(error)})`;
+    }
+    if (!seo) return null; // Shopify already has both values: keep them
 
     const mutation = `
       mutation productUpdate($input: ProductInput!) {
