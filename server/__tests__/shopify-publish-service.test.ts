@@ -107,37 +107,37 @@ describe('ShopifyPublishService', () => {
 
   // Decision B: Shopify wins, per field
   const seoWrites = () => calls.filter((c) => c.url.includes('/graphql.json') && c.body.variables?.input?.seo).map((c) => c.body.variables.input.seo);
-  const live = { ...baseProduct, shopifyProductId: 'gid://shopify/Product/111' };
+  const seoProduct = { ...baseProduct, shopifyProductId: 'gid://shopify/Product/111' };
 
   it('B: both SEO fields empty on Shopify -> both written', async () => {
     installFetch('x'); liveSeo = { title: null, description: '' };
-    const result = await service.updateProduct(live, true);
+    const result = await service.updateProduct(seoProduct, true);
     expect(seoWrites()).toEqual([{ title: 'Smoke Rise Men Unbroken Tee - Black', description: 'Shop the Smoke Rise tee.' }]);
     expect(result.warnings ?? []).toEqual([]);
   });
 
   it('B: SEO title set on Shopify -> kept; empty description -> written', async () => {
     installFetch('x'); liveSeo = { title: 'Hand-edited title', description: null };
-    await service.updateProduct(live, true);
+    await service.updateProduct(seoProduct, true);
     expect(seoWrites()).toEqual([{ description: 'Shop the Smoke Rise tee.' }]);
   });
 
   it('B: SEO description set on Shopify -> kept; empty title -> written', async () => {
     installFetch('x'); liveSeo = { title: '  ', description: 'Live description' };
-    await service.updateProduct(live, true);
+    await service.updateProduct(seoProduct, true);
     expect(seoWrites()).toEqual([{ title: 'Smoke Rise Men Unbroken Tee - Black' }]);
   });
 
   it('B: both set on Shopify -> no SEO write at all', async () => {
     installFetch('x'); liveSeo = { title: 'Live title', description: 'Live description' };
-    const result = await service.updateProduct(live, true);
+    const result = await service.updateProduct(seoProduct, true);
     expect(seoWrites()).toEqual([]);
     expect(result.warnings ?? []).toEqual([]);
   });
 
   it('B: if the live SEO cannot be read, nothing is written and a warning is returned', async () => {
     installFetch('x'); liveSeoFails = true;
-    const result = await service.updateProduct(live, true);
+    const result = await service.updateProduct(seoProduct, true);
     expect(seoWrites()).toEqual([]);
     expect(result.warnings.join(' ')).toMatch(/could not read the current SEO/);
   });
