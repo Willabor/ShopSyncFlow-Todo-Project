@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildSeoInput, toShopifyWeightUnit, buildVariantWeight, newShopifyVariants, numericShopifyId, decideListingOwner } from '../services/shopify-publish-mapping';
+import { buildSeoInput, toShopifyWeightUnit, buildVariantWeight, newShopifyVariants, numericShopifyId, decideListingOwner, skuSearchQuery, findExactSku } from '../services/shopify-publish-mapping';
 
 describe('buildSeoInput (#1: SEO via the GraphQL seo input)', () => {
   it('maps metaTitle/metaDescription to seo.title/seo.description', () => {
@@ -97,5 +97,18 @@ describe('decideListingOwner (#6)', () => {
     const d = decideListingOwner('monalisa');
     expect(d.allowed).toBe(false);
     if (!d.allowed) expect(d.reason).toContain('"monalisa"');
+  });
+});
+
+describe('skuSearchQuery / findExactSku (#12)', () => {
+  it('quotes and escapes the SKU', () => {
+    expect(skuSearchQuery(' 112620 ')).toBe('sku:"112620"');
+    expect(skuSearchQuery('AB "x" 1')).toBe('sku:"AB \\"x\\" 1"');
+    expect(skuSearchQuery('A\\B')).toBe('sku:"A\\\\B"');
+  });
+  it('keeps only an exact match (trimmed, case-insensitive)', () => {
+    const nodes = [{ sku: '112620-1' }, { sku: null }, { sku: ' ab12 ' }];
+    expect(findExactSku(nodes, '112620')).toBeNull();
+    expect(findExactSku(nodes, 'AB12')).toEqual({ sku: ' ab12 ' });
   });
 });

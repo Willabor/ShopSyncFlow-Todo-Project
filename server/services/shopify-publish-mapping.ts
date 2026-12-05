@@ -134,3 +134,23 @@ export function decideListingOwner(liveOwner: string | null | undefined): Listin
     reason: `Not updated: on Shopify this product's listing owner is "${owner}" (custom.listing_owner). ShopSyncFlow only updates products it owns or that have no owner set.`,
   };
 }
+
+/**
+ * Shopify search query for one exact SKU (#12). The value is quoted, with
+ * backslashes and quotes escaped, so SKUs with spaces, dashes or colons are
+ * searched as one value.
+ */
+export function skuSearchQuery(sku: string): string {
+  const escaped = sku.trim().replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return `sku:"${escaped}"`;
+}
+
+/**
+ * Shopify's search can return near matches (e.g. "112620" for "112620-1").
+ * Keep only a variant whose SKU is exactly the one asked for (trimmed,
+ * case-insensitive, as Shopify treats SKUs).
+ */
+export function findExactSku<T extends { sku: string | null }>(nodes: readonly T[], sku: string): T | null {
+  const want = sku.trim().toLowerCase();
+  return nodes.find((n) => (n.sku ?? "").trim().toLowerCase() === want) ?? null;
+}

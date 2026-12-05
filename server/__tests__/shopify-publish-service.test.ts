@@ -27,6 +27,8 @@ process.env.SHOPIFY_ACCESS_TOKEN = 'test-token-not-real';
 
 type Call = { url: string; method: string; body: any };
 let calls: Call[];
+// What Shopify's SKU search returns, by searched SKU ('ERROR' = the search fails)
+let skuSearch: Record<string, Array<{ sku: string; product: { id: string } }> | 'ERROR'> = {};
 
 // liveOwner: the product's custom.listing_owner on Shopify (null = not set); 'ERROR' = the read fails;
 // 'DELETED' = the product no longer exists on Shopify
@@ -37,6 +39,12 @@ function installFetch(createdHandle: string, liveOwner: string | null = 'shopsyn
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ url, method, body });
     const json = (data: unknown) => ({ ok: true, status: 200, json: async () => data, text: async () => JSON.stringify(data) });
+    if (url.includes('/graphql.json') && String(body.query).includes('DuplicateSku')) {
+      const sku = /sku:"(.*)"/.exec(body.variables.q)?.[1] ?? '';
+      const hits = skuSearch[sku] ?? [];
+      if (hits === 'ERROR') return { ok: false, status: 503, json: async () => ({}), text: async () => 'Service Unavailable' };
+      return json({ data: { productVariants: { nodes: hits } } });
+    }
     if (url.includes('/graphql.json') && String(body.query).includes('ListingOwner')) {
       if (liveOwner === 'ERROR') return json({ errors: [{ message: 'Throttled' }] });
       if (liveOwner === 'DELETED') return json({ data: { product: null } });
@@ -84,7 +92,7 @@ describe('ShopifyPublishService', () => {
     storageMock.updateProductVariant.mockResolvedValue({});
     ({ shopifyPublishService: service } = await import('../services/shopify-publish.service'));
   });
-  afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); dbRows.rows = []; });
+  afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); dbRows.rows = []; skuSearch = {}; });
 
   it('#1: create sends SEO through the GraphQL seo input, not seo.* metafields', async () => {
     installFetch('smoke-rise-men-unbroken-tee-black');
@@ -234,5 +242,37 @@ describe('ShopifyPublishService', () => {
     installFetch('x', 'DELETED');
     await expect(service.updateProduct(live, true)).rejects.toThrow(/404|Not Found/);
     expect(productPut()).toBeDefined();
+  });
+
+  const created = () => calls.find((c) => c.method === 'POST' && c.url.includes('/products.json'));
+  const twoVariants = [variants[0], { ...variants[0], id: 'v2', sku: '112621', option2: 'Medium' }];
+
+  it('#12: finds a duplicate anywhere in the store (SKU search, not the first 250 products)', async () => {
+    installFetch('x');
+    skuSearch = { '112620': [{ sku: '112620', product: { id: 'gid://shopify/Product/999' } }] };
+    await expect(service.publishProduct(baseProduct, false)).rejects.toThrow('Product with SKU "112620" already exists in Shopify (ID: 999)');
+    expect(created()).toBeUndefined();
+  });
+
+  it('#12: checks every SKU, not only the first variant', async () => {
+    installFetch('x');
+    storageMock.getProductVariants.mockResolvedValue(twoVariants);
+    skuSearch = { '112621': [{ sku: '112621', product: { id: 'gid://shopify/Product/998' } }] };
+    await expect(service.publishProduct(baseProduct, false)).rejects.toThrow(/"112621" already exists/);
+    expect(created()).toBeUndefined();
+  });
+
+  it('#12: a near match from the search is not a duplicate', async () => {
+    installFetch('x');
+    skuSearch = { '112620': [{ sku: '112620-1', product: { id: 'gid://shopify/Product/997' } }] };
+    await service.publishProduct(baseProduct, false);
+    expect(created()).toBeDefined();
+  });
+
+  it('#12: if the check fails, nothing is published (fail-closed)', async () => {
+    installFetch('x');
+    skuSearch = { '112620': 'ERROR' };
+    await expect(service.publishProduct(baseProduct, false)).rejects.toThrow(/could not check Shopify for duplicate SKU "112620"/);
+    expect(created()).toBeUndefined();
   });
 });

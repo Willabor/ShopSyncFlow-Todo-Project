@@ -21,7 +21,7 @@ import { eq, and, inArray, sql, isNotNull } from "drizzle-orm";
 import * as fs from "fs";
 import * as path from "path";
 import { SIZE_ORDER } from "../../shared/size-utils";
-import { buildSeoInput, buildVariantWeight, newShopifyVariants, decideListingOwner, APP_LISTING_OWNER } from "./shopify-publish-mapping";
+import { buildSeoInput, buildVariantWeight, newShopifyVariants, decideListingOwner, APP_LISTING_OWNER, skuSearchQuery, findExactSku } from "./shopify-publish-mapping";
 import { readImageAlts, altForImage } from "@shared/image-alts";
 
 interface ShopifyProductInput {
@@ -413,12 +413,21 @@ export class ShopifyPublishService {
         throw new Error("Product has no variants. All products must have at least one variant.");
       }
 
-      // Check for duplicate SKU in Shopify (check first variant's SKU)
-      if (variants[0]?.sku) {
-        const duplicate = await this.checkDuplicateBySKU(variants[0].sku);
+      // Check every SKU for a duplicate on Shopify (#12). Fails closed: if the
+      // check can't run, the publish stops instead of risking a duplicate listing.
+      const skus = Array.from(new Set(variants.map((v) => v.sku?.trim()).filter((s): s is string => !!s)));
+      for (const sku of skus) {
+        let duplicate: { id: string } | null;
+        try {
+          duplicate = await this.checkDuplicateBySKU(sku);
+        } catch (error) {
+          throw new Error(
+            `Not published: could not check Shopify for duplicate SKU "${sku}" (${error instanceof Error ? error.message : String(error)}). Nothing was created; try again.`
+          );
+        }
         if (duplicate) {
           throw new Error(
-            `Product with SKU "${variants[0].sku}" already exists in Shopify (ID: ${duplicate.id})`
+            `Product with SKU "${sku}" already exists in Shopify (ID: ${duplicate.id.split("/").pop()})`
           );
         }
       }
@@ -747,30 +756,22 @@ export class ShopifyPublishService {
   }
 
   /**
-   * Check if a product with the given SKU already exists in Shopify
+   * Find a Shopify product that already has a variant with this exact SKU (#12).
+   *
+   * Uses a search on the SKU field instead of reading "the first 250 products"
+   * (the store has thousands, so the old scan missed most duplicates). Fails
+   * CLOSED: if Shopify can't be asked, this throws and nothing is published,
+   * instead of reporting "no duplicate".
    */
-  private async checkDuplicateBySKU(sku: string): Promise<{ id: number } | null> {
-    try {
-      // Search for products with matching SKU
-      const response = await this.makeShopifyRequest<{
-        products: Array<{ id: number; variants: Array<{ sku: string }> }>;
-      }>("GET", `/admin/api/{api_version}/products.json?fields=id,variants&limit=250`);
-
-      // Check if any variant has matching SKU
-      for (const product of response.products) {
-        for (const variant of product.variants) {
-          if (variant.sku === sku) {
-            return { id: product.id };
-          }
-        }
-      }
-
-      return null;
-    } catch (error) {
-      console.error("Error checking duplicate SKU:", error);
-      // Don't fail publish if duplicate check fails
-      return null;
-    }
+  private async checkDuplicateBySKU(sku: string): Promise<{ id: string } | null> {
+    const data = await this.makeGraphQLRequest<{
+      productVariants: { nodes: Array<{ sku: string | null; product: { id: string } }> };
+    }>(
+      `query DuplicateSku($q: String!) { productVariants(first: 10, query: $q) { nodes { sku product { id } } } }`,
+      { q: skuSearchQuery(sku) }
+    );
+    const hit = findExactSku(data.productVariants?.nodes ?? [], sku);
+    return hit ? { id: hit.product.id } : null;
   }
 
   /**
