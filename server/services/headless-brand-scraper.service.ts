@@ -6,12 +6,18 @@
  * scraping cascade.
  */
 
-import puppeteer from 'puppeteer-extra';
+import vanillaPuppeteer from 'puppeteer';
+import { addExtra } from 'puppeteer-extra';
 import StealthPlugin from 'puppeteer-extra-plugin-stealth';
 import type { Browser, Page } from 'puppeteer';
 import type { EnrichedProductData } from './shopify-scraper.service';
 import { normalizeUrl } from './shopify-scraper.service';
 import { setTimeout as sleep } from 'node:timers/promises';
+
+// Hand puppeteer to puppeteer-extra instead of letting it require('puppeteer') itself.
+// puppeteer >= 25 is ESM-only; loaded through require() under tsx (npm run dev), its
+// page-side helpers get esbuild's __name() injected and fail in the browser.
+const puppeteer = addExtra(vanillaPuppeteer as any);
 
 // Enable stealth mode to avoid bot detection
 puppeteer.use(StealthPlugin());
