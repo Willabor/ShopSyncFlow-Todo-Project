@@ -238,6 +238,12 @@ export function registerProductRoutes(
   // Check for duplicate products before creating
   app.post("/api/products/check-duplicates", requireAuth, requireRole(["SuperAdmin", "WarehouseManager", "Editor"]), async (req: Request, res: Response) => {
     try {
+      // MULTI-TENANT: only this tenant's products can be duplicates (#9)
+      const tenantId = getTenantId(req);
+      if (!tenantId) {
+        return res.status(401).json({ message: "No tenant context" });
+      }
+
       const { vendor, styleNumber, productName, color, skus } = req.body;
 
       // Validate required fields
@@ -248,7 +254,7 @@ export function registerProductRoutes(
       }
 
       // Call storage method to detect duplicates
-      const result = await storage.detectProductDuplicates({
+      const result = await storage.detectProductDuplicates(tenantId, {
         vendor,
         styleNumber,
         productName,

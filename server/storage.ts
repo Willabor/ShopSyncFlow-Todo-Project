@@ -275,8 +275,8 @@ export interface IStorage {
   // Internal: Update product by internal ID (for admin tools)
   updateProductByInternalId(id: string, updates: Partial<Product>): Promise<Product | undefined>;
 
-  // Duplicate detection
-  detectProductDuplicates(params: {
+  // Duplicate detection (MULTI-TENANT: only this tenant's products)
+  detectProductDuplicates(tenantId: string, params: {
     vendor: string;
     styleNumber?: string;
     productName?: string;
@@ -2674,7 +2674,7 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
-  async detectProductDuplicates(params: {
+  async detectProductDuplicates(tenantId: string, params: {
     vendor: string;
     styleNumber?: string;
     productName?: string;
@@ -2696,12 +2696,13 @@ export class DatabaseStorage implements IStorage {
             productId: productVariants.productId,
           })
           .from(productVariants)
-          .where(inArray(productVariants.sku, params.skus))
+          .innerJoin(products, eq(productVariants.productId, products.id))
+          .where(and(eq(products.tenantId, tenantId), inArray(productVariants.sku, params.skus)))
           .limit(1);
 
         if (variantMatches.length > 0) {
           const matchedProducts = await db.query.products.findMany({
-            where: eq(products.id, variantMatches[0].productId),
+            where: and(eq(products.tenantId, tenantId), eq(products.id, variantMatches[0].productId)),
             with: {
               variants: true,
               options: true
@@ -2726,6 +2727,7 @@ export class DatabaseStorage implements IStorage {
       if (params.vendor && params.styleNumber && params.productName) {
         const titleMatches = await db.query.products.findMany({
           where: and(
+            eq(products.tenantId, tenantId),
             eq(products.vendor, params.vendor),
             eq(products.styleNumber, params.styleNumber),
             ilike(products.title, `%${params.productName}%`)
@@ -2755,6 +2757,7 @@ export class DatabaseStorage implements IStorage {
           .from(products)
           .where(
             and(
+              eq(products.tenantId, tenantId),
               eq(products.vendor, params.vendor),
               eq(products.styleNumber, params.styleNumber),
               sql`${products.metadata}->>'color' ILIKE ${`%${params.color}%`}`
@@ -2764,7 +2767,7 @@ export class DatabaseStorage implements IStorage {
         if (colorMatches.length > 0) {
           // Fetch full product with relations
           const fullProducts = await db.query.products.findMany({
-            where: inArray(products.id, colorMatches.map(p => p.id)),
+            where: and(eq(products.tenantId, tenantId), inArray(products.id, colorMatches.map(p => p.id))),
             with: {
               variants: true,
               options: true
@@ -2788,6 +2791,7 @@ export class DatabaseStorage implements IStorage {
       if (params.vendor && params.styleNumber) {
         const styleMatches = await db.query.products.findMany({
           where: and(
+            eq(products.tenantId, tenantId),
             eq(products.vendor, params.vendor),
             eq(products.styleNumber, params.styleNumber)
           ),
@@ -2818,15 +2822,10 @@ export class DatabaseStorage implements IStorage {
       };
 
     } catch (error) {
+      // Fail closed (#9): answering "new product" on error let a duplicate be
+      // created. The caller reports the error and the user can try again.
       console.error('Error detecting product duplicates:', error);
-      // On error, default to creating new product (safest option)
-      return {
-        level: 5,
-        confidence: 'NEW',
-        matchedBy: 'None',
-        matches: [],
-        recommendation: 'CREATE'
-      };
+      throw error;
     }
   }
 

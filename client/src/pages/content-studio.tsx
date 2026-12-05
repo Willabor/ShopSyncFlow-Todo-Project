@@ -21,6 +21,7 @@ import { useYoastAnalysis } from "@/hooks/useYoastAnalysis";
 import { KeywordResearchPanel } from "@/components/keyword-research-panel";
 import { GoogleCategoryModal, type GoogleCategory } from "@/components/google-category-modal";
 import { shopifyCategoryFieldsFrom } from "@/lib/category-fields";
+import { contentUpdateFrom } from "@/lib/duplicate-update";
 import { VendorSelect } from "@/components/vendor-select";
 import { BrandWebsiteModal } from "@/components/brand-website-modal";
 import { EnrichedDataDisplay } from "@/components/enriched-data-display";
@@ -723,13 +724,13 @@ function ProductEditor({ product, originalProductId, manualSourceData }: { produ
       }
 
     } catch (error: any) {
+      // Fail closed (#9): don't create when we couldn't check for a duplicate.
+      // The user can simply save again.
       toast({
-        title: "Error",
-        description: error.message || "Failed to check for duplicates",
+        title: "Not saved",
+        description: `${error.message || "Failed to check for duplicates"}. Nothing was created; please try again.`,
         variant: "destructive"
       });
-      // On error, proceed with creation as fallback
-      saveProductMutation.mutate(productData);
     }
   };
 
@@ -740,12 +741,13 @@ function ProductEditor({ product, originalProductId, manualSourceData }: { produ
         throw new Error("No product data to update");
       }
 
-      // Update existing product via PUT
+      // Update the existing product's generated content only (#9). There is no
+      // PUT route; PATCH is the tenant-checked update route.
       const response = await fetch(`/api/products/${existingProductId}`, {
-        method: "PUT",
+        method: "PATCH",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify(pendingProductData)
+        body: JSON.stringify(contentUpdateFrom(pendingProductData))
       });
 
       if (!response.ok) {
