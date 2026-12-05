@@ -8,6 +8,7 @@
 import fs from 'fs';
 import path from 'path';
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { geminiModel } from './ai/gemini-model.js';
 
 // ============================================================================
 // Types
@@ -78,7 +79,7 @@ export async function analyzeSizeChartImage(
     if (geminiKey) {
       try {
         const genAI = new GoogleGenerativeAI(geminiKey);
-        const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
+        const model = genAI.getGenerativeModel({ model: geminiModel() });
 
         console.log('[AI Analyzer] Sending request to Gemini Vision API...');
 

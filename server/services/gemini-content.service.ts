@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { generateMetaTagsWithRules, type MetaTagsResult } from './meta-tags-generator';
+import { geminiModel } from './ai/gemini-model.js';
 
 /**
  * Validates that a URL is a safe external image URL to prevent SSRF attacks.
@@ -237,7 +238,7 @@ export async function generateProductTitles(params: GenerateTitleParams): Promis
   }
 
   const model = genAI.getGenerativeModel({
-    model: "gemini-2.5-flash" // FREE tier, fast, good quality
+    model: geminiModel()
   });
 
   const keyword = params.targetKeyword || params.productName;
@@ -373,7 +374,7 @@ export async function generateProductDescriptions(params: GenerateDescriptionPar
   }
 
   const model = genAI.getGenerativeModel({
-    model: "gemini-2.5-flash"
+    model: geminiModel()
   });
 
   const toneDescriptions = {
@@ -979,7 +980,7 @@ export async function generateProductKeywords(params: GenerateKeywordsParams): P
   }
 
   const model = genAI.getGenerativeModel({
-    model: "gemini-2.5-flash"
+    model: geminiModel()
   });
 
   const prompt = `You are an SEO keyword expert for e-commerce.
@@ -1043,7 +1044,7 @@ export async function generateMetaTags(params: GenerateTitleParams): Promise<Met
   if (!genAI) {
     throw new Error('Gemini API not initialized. Please set GEMINI_API_KEY in environment.');
   }
-  const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+  const model = genAI.getGenerativeModel({ model: geminiModel() });
   try {
     return await generateMetaTagsWithRules(params, async (prompt) => {
       const result = await model.generateContent(prompt);
@@ -1069,7 +1070,7 @@ export async function generateImageAltText(params: {
   }
 
   const model = genAI.getGenerativeModel({
-    model: "gemini-2.5-flash"
+    model: geminiModel()
   });
 
   const keyword = params.targetKeyword || params.productName;
@@ -1135,7 +1136,7 @@ export async function analyzeSizeChartImage(imageUrl: string): Promise<{
   }
 
   const model = genAI.getGenerativeModel({
-    model: "gemini-2.5-flash" // Supports vision
+    model: geminiModel() // Supports vision
   });
 
   const prompt = `You are an expert at analyzing apparel size charts and technical specifications.
@@ -1292,7 +1293,7 @@ export async function generateKeywordVariationsForTrends(params: GenerateKeyword
   }
 
   const model = genAI.getGenerativeModel({
-    model: "gemini-2.5-flash"
+    model: geminiModel()
   });
 
   const prompt = `You are an expert SEO strategist for AUTHORIZED RETAILERS with deep knowledge of 2025 e-commerce SEO best practices and keyword research.
@@ -1506,7 +1507,7 @@ export async function extractProductDataWithAI(
   console.log(`🤖 Starting AI extraction for: ${productUrl}`);
 
   const model = genAI.getGenerativeModel({
-    model: 'gemini-2.5-flash', // Free tier, fast, multimodal
+    model: geminiModel(), // Free tier, fast, multimodal
   });
 
   // Clean HTML to reduce tokens
@@ -1738,7 +1739,7 @@ Example good alt text:
 Return ONLY the alt text, no quotes, no explanation.`;
 
     const model = genAI.getGenerativeModel({
-      model: "gemini-2.5-flash" // Supports vision
+      model: geminiModel() // Supports vision
     });
 
     console.log(`   Sending to Gemini Vision API...`);
@@ -1809,7 +1810,7 @@ export async function generateCollectionDescription(params: GenerateCollectionDe
   }
 
   const model = genAI.getGenerativeModel({
-    model: "gemini-2.5-flash"
+    model: geminiModel()
   });
 
   const keyword = params.focusKeyword || params.collectionName;

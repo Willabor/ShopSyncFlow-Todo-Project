@@ -7,6 +7,7 @@ import * as googleAdsService from "../services/google-ads-keyword.service.js";
 import * as yoastAnalysisService from "../services/yoast-analysis.service.js";
 import * as bulletPointGenerator from "../services/bullet-point-generator.service.js";
 import { generateMetaTagsWithRules } from "../services/meta-tags-generator.js";
+import { geminiModel } from "../services/ai/gemini-model.js";
 
 /**
  * Call OpenRouter API with a prompt (fallback when Gemini is unavailable)
@@ -236,7 +237,7 @@ export function registerAiContentRoutes(
   app.get("/api/ai/status", requireAuth, (req: Request, res: Response) => {
     res.json({
       available: geminiService.isGeminiAvailable(),
-      model: "gemini-2.5-flash",
+      model: geminiModel(),
       provider: "Google Gemini"
     });
   });

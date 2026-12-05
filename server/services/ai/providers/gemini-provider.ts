@@ -15,11 +15,34 @@ import {
   AIModel,
   AIErrorCode,
 } from '../types.js';
+import { geminiModel } from '../gemini-model.js';
 
 /**
  * Available Gemini models
  */
 const GEMINI_MODELS: AIModel[] = [
+  {
+    id: 'gemini-3.5-flash-lite',
+    name: 'Gemini 3.5 Flash-Lite',
+    maxTokens: 1048576,
+    supportsVision: true,
+    supportsFunctions: true,
+    supportsJson: true,
+    inputCostPer1k: 0.0003,
+    outputCostPer1k: 0.0025,
+    description: 'Default (GEMINI_DEFAULT_MODEL). Google routes retired gemini-2.5-flash here',
+  },
+  {
+    id: 'gemini-2.5-flash-lite',
+    name: 'Gemini 2.5 Flash-Lite',
+    maxTokens: 1048576,
+    supportsVision: true,
+    supportsFunctions: true,
+    supportsJson: true,
+    inputCostPer1k: 0.0001,
+    outputCostPer1k: 0.0004,
+    description: 'Lower cost flash-lite model',
+  },
   {
     id: 'gemini-2.5-flash',
     name: 'Gemini 2.5 Flash',
@@ -29,7 +52,7 @@ const GEMINI_MODELS: AIModel[] = [
     supportsJson: true,
     inputCostPer1k: 0.00,
     outputCostPer1k: 0.00,
-    description: 'Fast and free model with vision capabilities',
+    description: 'Shut down by Google 2026-12-01 (routed to gemini-3.5-flash-lite)',
   },
   {
     id: 'gemini-2.0-flash',
@@ -77,7 +100,6 @@ const GEMINI_MODELS: AIModel[] = [
   },
 ];
 
-const DEFAULT_MODEL = 'gemini-2.5-flash';
 
 /**
  * Google Gemini AI Provider
@@ -114,7 +136,7 @@ export class GeminiProvider extends BaseAIProvider {
   }
 
   getDefaultModel(): string {
-    return this.config?.defaultModel || DEFAULT_MODEL;
+    return this.config?.defaultModel || geminiModel();
   }
 
   /**
@@ -274,6 +296,6 @@ export function createGeminiProvider(): GeminiProvider {
 
   return new GeminiProvider({
     apiKey,
-    defaultModel: defaultModel || DEFAULT_MODEL,
+    defaultModel: defaultModel || geminiModel(),
   });
 }
