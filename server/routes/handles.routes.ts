@@ -355,6 +355,11 @@ export function registerHandleRoutes(
   // Update product handle
   app.put("/api/products/:id/handle", requireAuth, requireRole(["SuperAdmin", "WarehouseManager", "Editor"]), async (req: Request, res: Response) => {
     try {
+      // MULTI-TENANT (#23): only this tenant's products
+      const tenantId = getTenantId(req);
+      if (!tenantId) {
+        return res.status(401).json({ message: "No tenant context" });
+      }
       const productId = req.params.id;
       const { handle } = req.body;
 
@@ -372,7 +377,7 @@ export function registerHandleRoutes(
       }
 
       // Update handle (storage layer checks uniqueness)
-      const updatedProduct = await storage.updateProductHandle(productId, handle);
+      const updatedProduct = await storage.updateProductHandle(tenantId, productId, handle);
 
       if (!updatedProduct) {
         return res.status(404).json({ message: "Product not found" });
@@ -451,6 +456,11 @@ export function registerHandleRoutes(
   // Batch update product handles
   app.post("/api/products/handles/batch-update", requireAuth, requireRole(["SuperAdmin", "WarehouseManager"]), async (req: Request, res: Response) => {
     try {
+      // MULTI-TENANT (#23): only this tenant's products
+      const tenantId = getTenantId(req);
+      if (!tenantId) {
+        return res.status(401).json({ message: "No tenant context" });
+      }
       const { updates } = req.body;
 
       if (!Array.isArray(updates)) {
@@ -466,7 +476,7 @@ export function registerHandleRoutes(
         }
       }
 
-      const results = await storage.batchUpdateHandles(updates);
+      const results = await storage.batchUpdateHandles(tenantId, updates);
 
       res.json({
         success: results.success,

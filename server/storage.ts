@@ -258,9 +258,9 @@ export interface IStorage {
 
   // Product handle methods
   checkHandleUnique(handle: string, excludeProductId?: string): Promise<boolean>;
-  updateProductHandle(productId: string, handle: string): Promise<Product | undefined>;
+  updateProductHandle(tenantId: string, productId: string, handle: string): Promise<Product | undefined>;
   getProductByHandle(handle: string): Promise<Product | undefined>;
-  batchUpdateHandles(updates: Array<{ productId: string; handle: string }>): Promise<{ success: number; failures: Array<{ productId: string; error: string }> }>;
+  batchUpdateHandles(tenantId: string, updates: Array<{ productId: string; handle: string }>): Promise<{ success: number; failures: Array<{ productId: string; error: string }> }>;
 
   // Internal product lookup (for Shopify sync - uses Shopify ID which is globally unique)
   // NOTE: This method does NOT filter by tenant as Shopify Product IDs are globally unique
@@ -2647,7 +2647,16 @@ export class DatabaseStorage implements IStorage {
     return existing.length === 0;
   }
 
-  async updateProductHandle(productId: string, handle: string): Promise<Product | undefined> {
+  // MULTI-TENANT (#23): only updates a product of the caller's tenant; another
+  // tenant's product id behaves as "not found" (undefined).
+  async updateProductHandle(tenantId: string, productId: string, handle: string): Promise<Product | undefined> {
+    const [own] = await db
+      .select({ id: products.id })
+      .from(products)
+      .where(and(eq(products.tenantId, tenantId), eq(products.id, productId)))
+      .limit(1);
+    if (!own) return undefined;
+
     // Check if handle is unique (excluding this product)
     const isUnique = await this.checkHandleUnique(handle, productId);
 
@@ -2662,7 +2671,7 @@ export class DatabaseStorage implements IStorage {
         handle,
         updatedAt: new Date()
       })
-      .where(eq(products.id, productId))
+      .where(and(eq(products.tenantId, tenantId), eq(products.id, productId)))
       .returning();
 
     return updated;
@@ -2829,7 +2838,7 @@ export class DatabaseStorage implements IStorage {
     }
   }
 
-  async batchUpdateHandles(updates: Array<{ productId: string; handle: string }>): Promise<{
+  async batchUpdateHandles(tenantId: string, updates: Array<{ productId: string; handle: string }>): Promise<{
     success: number;
     failures: Array<{ productId: string; error: string }>
   }> {
@@ -2842,7 +2851,12 @@ export class DatabaseStorage implements IStorage {
     // and uniqueness validation
     for (const update of updates) {
       try {
-        await this.updateProductHandle(update.productId, update.handle);
+        const updated = await this.updateProductHandle(tenantId, update.productId, update.handle);
+        if (!updated) {
+          // MULTI-TENANT (#23): not this tenant's product (or deleted)
+          results.failures.push({ productId: update.productId, error: 'Product not found' });
+          continue;
+        }
         results.success++;
       } catch (error) {
         results.failures.push({
