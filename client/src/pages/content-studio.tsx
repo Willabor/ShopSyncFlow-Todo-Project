@@ -2012,7 +2012,7 @@ function AIGeneratorPanel({
       const data = await response.json();
       return data;
     },
-    onSuccess: (data: { metaTitles: string[]; metaDescription: string }) => {
+    onSuccess: (data: { metaTitles: string[]; metaDescription: string; warnings?: string[] }) => {
       // Set meta title variations (5 options)
       setMetaTitleVariations(data.metaTitles);
       setSelectedMetaTitleIndex(null); // Force user to select
@@ -2031,6 +2031,11 @@ function AIGeneratorPanel({
         title: "Meta Tags Generated",
         description: `${data.metaTitles.length} meta title variations ready! Select one to continue.`,
       });
+      // The generator checks every value against the SEO rules; tell the user
+      // when something needs a hand edit (e.g. no description passed)
+      if (data.warnings?.length) {
+        toast({ title: "Check the meta tags", description: data.warnings.join(" "), variant: "destructive" });
+      }
     },
     onError: (error: Error) => {
       toast({
