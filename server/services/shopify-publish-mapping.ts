@@ -35,3 +35,47 @@ export function buildSeoInput(product: {
   if (description) seo.description = description;
   return Object.keys(seo).length > 0 ? seo : null;
 }
+
+export type ShopifyRestWeightUnit = "lb" | "oz" | "g" | "kg";
+
+const WEIGHT_UNIT_ALIASES: Record<string, ShopifyRestWeightUnit> = {
+  lb: "lb", lbs: "lb", pound: "lb", pounds: "lb",
+  oz: "oz", ounce: "oz", ounces: "oz",
+  g: "g", gram: "g", grams: "g",
+  kg: "kg", kilogram: "kg", kilograms: "kg",
+};
+
+/**
+ * Map a stored weight unit to the Shopify REST unit.
+ *
+ * The database stores "lb" / "oz" / "g" / "kg" (the QB import, weight rules and
+ * the editor all write those). The old converter only knew the GraphQL enum
+ * names (POUNDS, OUNCES…) and fell back to "lb", so every oz/g/kg weight was
+ * published as pounds with the number unchanged (#3).
+ *
+ * Unknown units return undefined (caller must not send a weight) instead of
+ * silently becoming pounds.
+ */
+export function toShopifyWeightUnit(unit: string | null | undefined): ShopifyRestWeightUnit | undefined {
+  if (!unit) return undefined;
+  return WEIGHT_UNIT_ALIASES[unit.trim().toLowerCase()];
+}
+
+/**
+ * Weight fields for a Shopify REST variant payload.
+ * - invalid / negative / missing weight → nothing
+ * - weight without a unit → weight only (Shopify uses the store default unit, as before)
+ * - weight with an unknown unit → nothing, so a wrong unit is never published
+ */
+export function buildVariantWeight(
+  weight: string | null | undefined,
+  unit: string | null | undefined
+): { weight?: number; weight_unit?: ShopifyRestWeightUnit } {
+  if (weight == null || weight === "") return {};
+  const parsed = parseFloat(weight);
+  if (isNaN(parsed) || parsed < 0) return {};
+  if (!unit) return { weight: parsed };
+  const mapped = toShopifyWeightUnit(unit);
+  if (!mapped) return {};
+  return { weight: parsed, weight_unit: mapped };
+}

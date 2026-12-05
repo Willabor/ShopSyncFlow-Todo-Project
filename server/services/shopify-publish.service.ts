@@ -21,7 +21,7 @@ import { eq, and, inArray, sql, isNotNull } from "drizzle-orm";
 import * as fs from "fs";
 import * as path from "path";
 import { SIZE_ORDER } from "../../shared/size-utils";
-import { buildSeoInput } from "./shopify-publish-mapping";
+import { buildSeoInput, buildVariantWeight } from "./shopify-publish-mapping";
 
 interface ShopifyProductInput {
   title: string;
@@ -631,12 +631,12 @@ export class ShopifyPublishService {
         variantUpdate.barcode = variant.barcode;
       }
 
-      // Add weight if it exists
-      const weight = this.parseWeight(variant.weight);
-      if (weight !== undefined) {
-        variantUpdate.weight = weight;
-        variantUpdate.weight_unit = this.convertWeightUnit(variant.weightUnit);
+      // Add weight if it exists (unknown units are skipped, never sent as lb — #3)
+      const weightFields = buildVariantWeight(variant.weight, variant.weightUnit);
+      if (variant.weight && weightFields.weight === undefined) {
+        console.warn(`[Publish] Weight not sent for variant ${variant.sku || variant.id}: unit "${variant.weightUnit}" unknown or value invalid`);
       }
+      Object.assign(variantUpdate, weightFields);
 
       // Update variant in Shopify via REST API
       const variantResponse = await this.makeShopifyRequest<{ variant: any }>(
@@ -800,49 +800,15 @@ export class ShopifyPublishService {
         variantData.barcode = variant.barcode;
       }
 
-      // Add weight if it exists
-      const weight = this.parseWeight(variant.weight);
-      if (weight !== undefined) {
-        variantData.weight = weight;
-        variantData.weight_unit = this.convertWeightUnit(variant.weightUnit);
+      // Add weight if it exists (unknown units are skipped, never sent as lb — #3)
+      const weightFields = buildVariantWeight(variant.weight, variant.weightUnit);
+      if (variant.weight && weightFields.weight === undefined) {
+        console.warn(`[Publish] Weight not sent for variant ${variant.sku || variant.id}: unit "${variant.weightUnit}" unknown or value invalid`);
       }
+      Object.assign(variantData, weightFields);
 
       return variantData;
     });
-  }
-
-  /**
-   * Convert weight unit from Shopify format to REST API format
-   * Database: "POUNDS", "OUNCES", "GRAMS", "KILOGRAMS"
-   * Shopify REST API: "lb", "oz", "g", "kg"
-   */
-  private convertWeightUnit(
-    unit: string | null
-  ): "lb" | "oz" | "g" | "kg" | undefined {
-    if (!unit) return undefined;
-
-    const unitMap: Record<string, "lb" | "oz" | "g" | "kg"> = {
-      'POUNDS': 'lb',
-      'OUNCES': 'oz',
-      'GRAMS': 'g',
-      'KILOGRAMS': 'kg',
-    };
-
-    return unitMap[unit.toUpperCase()] || 'lb';
-  }
-
-  /**
-   * Parse weight value from string to number
-   */
-  private parseWeight(weight: string | null): number | undefined {
-    if (!weight) return undefined;
-
-    const parsed = parseFloat(weight);
-    if (isNaN(parsed) || parsed < 0) {
-      return undefined;
-    }
-
-    return parsed;
   }
 
   /**
