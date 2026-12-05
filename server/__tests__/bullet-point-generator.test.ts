@@ -1,11 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
-import { generateBulletPoints, generateWithRules, buildPrompt, MAX_ATTEMPTS } from '../services/bullet-point-generator.service';
+import { generateBulletPoints, generateWithRules, buildPrompt, cleanBullet, MAX_ATTEMPTS } from '../services/bullet-point-generator.service';
 
 const req = { title: 'Smoke Rise Men Unbroken Tee - Black', vendor: 'Smoke Rise', focusKeyword: 'smoke rise tee', count: 3 };
 const good = [
-  'Smoke Rise Tee: A relaxed crew-neck tee with a soft hand feel for everyday wear.',
-  'Clean Finish: Tonal stitching keeps the look sharp after many wears.',
-  'Easy Styling: Pairs with denim or joggers for a casual look.',
+  'Smoke Rise Tee: A relaxed crew-neck tee with a soft hand feel for everyday wear',
+  'Clean Finish: Tonal stitching keeps the look sharp after many wears',
+  'Easy Styling: Pairs with denim or joggers for a casual look',
 ];
 const tooLong = 'Long Story: ' + 'word '.repeat(40).trim() + '.';
 const reply = (arr: string[]) => JSON.stringify(arr);
@@ -67,5 +67,10 @@ describe('bullet point generator (#22)', () => {
     expect(p).toContain('MAXIMUM 150 characters');
     expect(p).toContain('Title Case');
     expect(p).not.toMatch(/HEADER IN ALL CAPS|power words|30-day|SATISFACTION GUARANTEED -/);
+  });
+
+  it('drops a trailing period (Amazon style), keeps periods inside the text', () => {
+    expect(cleanBullet(' "Camo 2.0 Print: A bold camouflage look." ')).toBe('Camo 2.0 Print: A bold camouflage look');
+    expect(cleanBullet('Easy Fit: Sizes XS to 3XL')).toBe('Easy Fit: Sizes XS to 3XL');
   });
 });

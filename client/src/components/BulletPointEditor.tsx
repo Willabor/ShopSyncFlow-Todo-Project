@@ -280,11 +280,11 @@ export function BulletPointEditor({
  */
 function getPlaceholder(index: number): string {
   const placeholders = [
-    "Comfortable Fit: Relaxed through the hip with stretch fabric that moves with you all day.",
-    "Clean Finish: Tonal stitching keeps the look sharp after many wears.",
-    "Easy Styling: Pairs with sneakers or boots for a look that works day to night.",
-    "Everyday Comfort: Soft hand feel that stays comfortable from morning to night.",
-    "Practical Details: Two front pockets and a secure back pocket for daily carry.",
+    "Comfortable Fit: Relaxed through the hip with stretch fabric that moves with you all day",
+    "Clean Finish: Tonal stitching keeps the look sharp after many wears",
+    "Easy Styling: Pairs with sneakers or boots for a look that works day to night",
+    "Everyday Comfort: Soft hand feel that stays comfortable from morning to night",
+    "Practical Details: Two front pockets and a secure back pocket for daily carry",
   ];
   return placeholders[index] || "Enter bullet point...";
 }

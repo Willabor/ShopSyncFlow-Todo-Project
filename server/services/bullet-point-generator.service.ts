@@ -217,13 +217,13 @@ HARD RULES (a bullet that breaks any rule is rejected):
 5. No fabric percentages (e.g. "60% cotton") and no care instructions (washing, drying, ironing).
 6. Do not repeat the full product title inside the bullet. Use the space for the benefit.
 7. Only state facts supported by the product information above. Do not invent materials, features or policies.
-8. No emojis, special symbols or HTML. End each bullet with a period.
+8. No emojis, special symbols or HTML. Write each bullet as a phrase with NO period or other punctuation at the end (Amazon style).
 ${firstMustHaveKeyword ? `9. The FIRST bullet must include "${focusKeyword}" naturally, or its most important words if the full keyword does not fit.\n` : ""}10. Each bullet covers a different customer benefit.
 
 CORRECT EXAMPLES:
-Comfortable Fit: Relaxed through the hip with stretch fabric that moves with you all day.
-Clean Finish: Tonal stitching and a flat-felled inseam keep the look sharp after many wears.
-Easy Styling: Pairs with sneakers or boots for a casual look that works from day to night.
+Comfortable Fit: Relaxed through the hip with stretch fabric that moves with you all day
+Clean Finish: Tonal stitching and a flat-felled inseam keep the look sharp after many wears
+Easy Styling: Pairs with sneakers or boots for a casual look that works from day to night
 
 WRONG (rejected):
 "PREMIUM QUALITY - Crafted from ..."  (ALL CAPS header, promotional word, dash instead of colon)
@@ -232,7 +232,7 @@ WRONG (rejected):
 
 OUTPUT FORMAT:
 Return ONLY a JSON array of ${count} string(s). No markdown, no explanation.
-["Header Words: Benefit sentence ending with a period."]
+["Header Words: Benefit phrase with no ending punctuation"]
 
 Write ${count} bullet point(s) now:`;
 }
@@ -299,7 +299,8 @@ export function parseResponse(text: string, expectedCount: number): string[] | n
 }
 
 /**
- * Tidy one bullet from the model: trim, unwrap quotes, collapse whitespace.
+ * Tidy one bullet from the model: trim, unwrap quotes, collapse whitespace,
+ * drop a trailing period.
  * Never shortens it (#22): length is checked by the rules, and a bullet that is
  * too long is regenerated instead of cut mid-sentence.
  */
@@ -311,7 +312,9 @@ export function cleanBullet(text: string): string {
   ) {
     cleaned = cleaned.slice(1, -1);
   }
-  return cleaned.replace(/\s+/g, " ").trim();
+  // Amazon style: no ending punctuation. Drop a single trailing period the
+  // model may still add (not "..." and not a period inside the text).
+  return cleaned.replace(/\s+/g, " ").trim().replace(/(?<!\.)\.$/, "");
 }
 
 /**

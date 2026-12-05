@@ -36,10 +36,19 @@ const ALLOWED_CAPS = new Set([
 const SIZE_TOKEN = /^X{1,5}[SL]?$/;
 
 const PROMO = /\b(premium|guarantee[sd]?|guaranteeing|exclusive(ly)?|best|perfect(ly)?)\b/i;
-const COMMERCE = /(\$\s?\d|\bprices?\b|\bshipping\b|\bships\b|\breturns?\b|\brefunds?\b|\bwarrant(y|ies)\b|\bsale\b|\bdiscount)/i;
+// Policy claims only: "returns to 90s roots" is fine, "free returns" is not
+const COMMERCE = /(\$\s?\d|\bprices?\b|\bshipping\b|\bships (free|fast|today|in)\b|\b(free|easy|hassle[- ]free|\d+[- ]day) returns?\b|\breturn policy\b|\breturnable\b|\brefunds?\b|\bwarrant(y|ies)\b|\bon sale\b|\bsale price\b|\bdiscount)/i;
 const FABRIC_PCT = /\d{1,3}(\.\d+)?\s?%/;
-const CARE = /(machine[- ]wash|hand[- ]wash|tumble[- ]dry|dry[- ]clean|wash cold|line dry|do not bleach|non-chlorine bleach|\biron\b)/i;
-const HEADER = /^((?:[A-Z][a-z]+|[A-Z]{2,4}|\d+[A-Za-z]*)(?:[ -](?:[A-Z][a-z]+|[A-Z]{2,4}|\d+[A-Za-z]*|and|of|for|to|in|on|with|&)){1,2}): \S/;
+// Care instructions only: "Iron Maiden artwork" is fine, "cool iron" is not
+const CARE = /(machine[- ]wash|hand[- ]wash|tumble[- ]dry|dry[- ]clean|wash cold|line dry|do not bleach|non-chlorine bleach|do not iron|(warm|cool|low|hot) iron|iron on (low|medium|high)|iron inside out)/i;
+// Header words: Title Case ("Comfortable"), short abbreviations ("NFL"),
+// numbers with optional decimals/letters ("3D", "9Fifty", "2.0"), a single
+// capital joined by a hyphen ("T-Shirt", "V-Neck", "A-Line"), letter-digit
+// codes ("Y2K"), and small joiners.
+const HEADER_WORD = String.raw`(?:[A-Z]-[A-Z][a-z]+|[A-Z][a-z]+|[A-Z][A-Z0-9]{1,3}|\d+(?:\.\d+)?[A-Za-z]*)`;
+const HEADER = new RegExp(
+  String.raw`^(${HEADER_WORD}(?:[ -](?:${HEADER_WORD}|and|of|for|to|in|on|with|&)){1,2}): \S`
+);
 
 export interface SalesPointCheck {
   ok: boolean;

@@ -74,3 +74,39 @@ describe('description copy (warning only, not a failure)', () => {
     expect(r.warnings).toEqual([]);
   });
 });
+
+describe('Speedy trial sample 1 findings', () => {
+  it('a header word may be a number with a decimal ("Camo 2.0 Print")', () => {
+    expect(checkSalesPoint('Camo 2.0 Print: The updated Jordan Craig Camo 2.0 print gives these shorts a bold, modern camouflage look for relaxed streetwear').ok).toBe(true);
+  });
+  it('ending punctuation is not a rule: with or without a period both pass', () => {
+    expect(checkSalesPoint('Relaxed Fit: A modern, relaxed fit keeps this tee comfortable and stylish').ok).toBe(true);
+    expect(checkSalesPoint('Relaxed Fit: A modern, relaxed fit keeps this tee comfortable and stylish.').ok).toBe(true);
+  });
+});
+
+describe('ChatDev review: false rejects fixed, true rejects kept', () => {
+  it('headers with a single capital before a hyphen, or letter-digit codes', () => {
+    expect(checkSalesPoint('T-Shirt Style: Soft crew neck with a relaxed fit for everyday wear').ok).toBe(true);
+    expect(checkSalesPoint('V-Neck Cut: A clean V-neck opening that layers well').ok).toBe(true);
+    expect(checkSalesPoint('A-Line Shape: Flares gently from the waist').ok).toBe(true);
+    expect(checkSalesPoint('Y2K Look: Low-rise cut inspired by early 2000s style').ok).toBe(true);
+  });
+  it('"Iron" in a name is not a care instruction; real ironing advice is', () => {
+    expect(checkSalesPoint('Graphic Print: Iron Maiden artwork across the chest in faded tones').ok).toBe(true);
+    expect(checkSalesPoint('Easy Finish: Cool iron inside out to keep the print sharp').problems.some((p) => p.startsWith('care instruction'))).toBe(true);
+  });
+  it('"returns to" is not a returns claim; return policies are', () => {
+    expect(checkSalesPoint('Classic Look: A design that returns to 90s streetwear roots').ok).toBe(true);
+    expect(checkSalesPoint('Easy Returns: Free returns within 30 days').ok).toBe(false);
+    expect(checkSalesPoint('Shop Easy: Covered by our return policy').ok).toBe(false);
+  });
+  it('true rejects stay rejected', () => {
+    expect(checkSalesPoint('Best Seller Look: A bold graphic on soft cotton').problems).toContain('promotional word: "Best"');
+    expect(checkSalesPoint('Fit: Relaxed through the hip').ok).toBe(false);
+  });
+  it('a two-word brand from vendor may be in capitals', () => {
+    expect(checkSalesPoint('Brand Logo: ROCAWEAR NYC logo embroidered on the chest', ['ROCAWEAR NYC']).ok).toBe(true);
+    expect(checkSalesPoint('Brand Logo: ROCAWEAR NYC logo embroidered on the chest').ok).toBe(false);
+  });
+});
