@@ -1,17 +1,18 @@
 /**
  * One setting for the Gemini model (GEMINI_DEFAULT_MODEL), default
- * gemini-3.5-flash-lite. The grep test fails if a direct Gemini call gets a
- * hard-coded model name again.
+ * gemini-3.5-flash-lite; the OpenRouter fallbacks use "google/" + the same
+ * model. The grep test fails if a Gemini call (direct or via OpenRouter) gets
+ * a hard-coded model name again.
  */
 import { describe, it, expect, afterEach } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { geminiModel, GEMINI_FALLBACK_MODEL } from "../services/ai/gemini-model";
+import { geminiModel, openRouterGeminiModel, GEMINI_FALLBACK_MODEL } from "../services/ai/gemini-model";
 import { createGeminiProvider } from "../services/ai/providers/gemini-provider";
 
-const saved = { model: process.env.GEMINI_DEFAULT_MODEL, key: process.env.GEMINI_API_KEY };
+const saved = { model: process.env.GEMINI_DEFAULT_MODEL, key: process.env.GEMINI_API_KEY, or: process.env.OPENROUTER_DEFAULT_MODEL };
 afterEach(() => {
-  for (const [k, v] of [["GEMINI_DEFAULT_MODEL", saved.model], ["GEMINI_API_KEY", saved.key]] as const) {
+  for (const [k, v] of [["GEMINI_DEFAULT_MODEL", saved.model], ["GEMINI_API_KEY", saved.key], ["OPENROUTER_DEFAULT_MODEL", saved.or]] as const) {
     if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
 });
@@ -34,9 +35,17 @@ describe("Gemini model setting", () => {
     expect(createGeminiProvider().getDefaultModel()).toBe("gemini-3.5-flash-lite");
   });
 
-  it("no direct Gemini call has a hard-coded model name", () => {
+  it("the OpenRouter fallback model is google/ + the same setting, not OPENROUTER_DEFAULT_MODEL", () => {
+    delete process.env.GEMINI_DEFAULT_MODEL;
+    process.env.OPENROUTER_DEFAULT_MODEL = "moonshotai/kimi-k2.5"; // docker-compose default for the generic provider
+    expect(openRouterGeminiModel()).toBe("google/gemini-3.5-flash-lite");
+    process.env.GEMINI_DEFAULT_MODEL = "gemini-2.5-flash-lite";
+    expect(openRouterGeminiModel()).toBe("google/gemini-2.5-flash-lite");
+  });
+
+  it("no Gemini call (direct or OpenRouter) has a hard-coded model name", () => {
     const root = join(__dirname, "../..");
-    // the model list and price table name models on purpose; OpenRouter slugs ("google/...") are a different API
+    // the model list and price table name models on purpose
     const allowed = new Set([
       "server/services/ai/gemini-model.ts",
       "server/services/ai/providers/gemini-provider.ts",
@@ -53,7 +62,9 @@ describe("Gemini model setting", () => {
       if (allowed.has(rel)) continue;
       readFileSync(file, "utf8").split(/\r?\n/).forEach((line, i) => {
         const code = /^\s*(\/\/|\*)/.test(line) ? "" : line.replace(/(?<!:)\/\/.*$/, ""); // drop comments
-        if (/(?<![\/\w-])["'`]gemini-\d[\w.-]*["'`]/.test(code)) offenders.push(`${rel}:${i + 1}`);
+        if (/(?<![\/\w-])["'`]gemini-\d[\w.-]*["'`]/.test(code) || /["'`]google\/gemini-[\w.:-]*["'`]/.test(code)) {
+          offenders.push(`${rel}:${i + 1}`);
+        }
       });
     }
     expect(offenders).toEqual([]);

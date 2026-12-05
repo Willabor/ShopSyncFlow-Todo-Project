@@ -7,20 +7,19 @@ import * as googleAdsService from "../services/google-ads-keyword.service.js";
 import * as yoastAnalysisService from "../services/yoast-analysis.service.js";
 import * as bulletPointGenerator from "../services/bullet-point-generator.service.js";
 import { generateMetaTagsWithRules } from "../services/meta-tags-generator.js";
-import { geminiModel } from "../services/ai/gemini-model.js";
+import { geminiModel, openRouterGeminiModel } from "../services/ai/gemini-model.js";
 
 /**
  * Call OpenRouter API with a prompt (fallback when Gemini is unavailable)
  * Uses OpenAI-compatible API via OpenRouter with Kimi K2.5 model
  */
 /**
- * Default model: google/gemini-2.5-flash (fast, non-thinking).
- * NOTE: the old slug google/gemini-2.0-flash-001 was removed from OpenRouter
- * (returns 404 "No endpoints found"), which broke the fallback entirely.
+ * Model: openRouterGeminiModel() = "google/" + the app's Gemini model setting.
+ * NOTE: hard-coded slugs (google/gemini-2.0-flash-001, google/gemini-2.5-flash)
+ * were removed from OpenRouter ("No endpoints found"), which broke the fallback.
  * Avoid "thinking" models (kimi-k2.5, deepseek-r1) - they consume all tokens
  * on internal reasoning and return empty content.
  */
-const OPENROUTER_DEFAULT_MODEL = 'google/gemini-2.5-flash';
 const OPENROUTER_TIMEOUT_MS = 30000; // 30-second timeout
 
 async function callOpenRouter(prompt: string, maxTokens: number = 2000, modelOverride?: string): Promise<string> {
@@ -29,7 +28,7 @@ async function callOpenRouter(prompt: string, maxTokens: number = 2000, modelOve
     throw new Error('OpenRouter fallback not configured. Set OPENROUTER_API_KEY in environment.');
   }
 
-  const model = modelOverride || process.env.OPENROUTER_DEFAULT_MODEL || OPENROUTER_DEFAULT_MODEL;
+  const model = modelOverride || openRouterGeminiModel();
   console.log(`[OpenRouter] Calling model=${model}, max_tokens=${maxTokens}`);
 
   const controller = new AbortController();
