@@ -2558,7 +2558,12 @@ export const aiUsageLogRelations = relations(aiUsageLog, ({ one }) => ({
 }));
 
 // Schemas for validation
-export const insertUserSchema = createInsertSchema(users).omit({
+export const insertUserSchema = createInsertSchema(users, {
+  // z.guid(), not zod 4's strict z.uuid(): the production tenant id
+  // 00000000-0000-0000-0000-000000000001 has no RFC version nibble.
+  // The column is nullable, so keep the insert schema's optional + nullable shape.
+  tenantId: z.guid().nullish(),
+}).omit({
   id: true,
   createdAt: true,
   updatedAt: true,
@@ -2632,7 +2637,8 @@ export const smartCollectionRuleSchema = z.object({
 export const smartCollectionRulesSchema = z.object({
   rules: z.array(smartCollectionRuleSchema).max(60, "Maximum 60 conditions allowed"),
   // Support both field names for backwards compatibility with Shopify data
-  disjunctive: z.boolean().default(false).optional(),
+  // No .default(): zod 4 applies defaults inside .optional(), which would mask appliedDisjunctively.
+  disjunctive: z.boolean().optional(),
   appliedDisjunctively: z.boolean().optional(),
 }).transform((data) => ({
   rules: data.rules,
@@ -2650,7 +2656,9 @@ export const insertCollectionSchema = createInsertSchema(collections, {
   // Note: Storage layer ensures slug is always set before database insert
   slug: z.string().regex(/^[a-z0-9-]+$/, "Slug must be lowercase letters, numbers, and dashes only").optional(),
   // Shopify type: manual or smart
-  shopifyType: z.enum(["manual", "smart"]).default("manual").optional(),
+  // No .default(): zod 4 would apply it on partial updates and flip smart collections to manual.
+  // The column default ("manual") covers inserts.
+  shopifyType: z.enum(["manual", "smart"]).optional(),
   // Smart collection rules (only for smart collections)
   rules: smartCollectionRulesSchema.optional().nullable(),
 }).omit({
@@ -2803,7 +2811,7 @@ export const insertNotificationSchema = createInsertSchema(notifications, {
   category: z.enum(NOTIFICATION_CATEGORIES).optional(),
   severity: z.enum(NOTIFICATION_SEVERITIES).optional(),
   sourceType: z.enum(NOTIFICATION_SOURCE_TYPES).nullable().optional(),
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 }).omit({
   id: true,
   createdAt: true,
@@ -3023,7 +3031,7 @@ export const insertTenantAiProviderSchema = createInsertSchema(tenantAiProviders
   tenantId: z.string().min(1, "Tenant ID is required"),
   provider: z.string().min(1, "Provider is required").max(50),
   apiKeyEncrypted: z.string().optional().nullable(),
-  additionalConfig: z.record(z.unknown()).optional().nullable(),
+  additionalConfig: z.record(z.string(), z.unknown()).optional().nullable(),
 }).omit({
   id: true,
   lastTestedAt: true,
@@ -3093,7 +3101,7 @@ export const insertUserSavedTemplateSchema = createInsertSchema(userSavedTemplat
   userId: z.string().min(1, "User ID is required"),
   templateId: z.string().min(1, "Template ID is required"),
   templateType: z.enum(["platform", "tenant"]),
-  customDefaults: z.record(z.unknown()).optional(),
+  customDefaults: z.record(z.string(), z.unknown()).optional(),
 }).omit({
   id: true,
   lastUsedAt: true,
@@ -3114,7 +3122,7 @@ export const insertAiUsageLogSchema = createInsertSchema(aiUsageLog, {
   durationMs: z.number().int().min(0).optional().nullable(),
   success: z.boolean(),
   errorMessage: z.string().optional().nullable(),
-  requestMetadata: z.record(z.unknown()).optional().nullable(),
+  requestMetadata: z.record(z.string(), z.unknown()).optional().nullable(),
 }).omit({
   id: true,
   createdAt: true,

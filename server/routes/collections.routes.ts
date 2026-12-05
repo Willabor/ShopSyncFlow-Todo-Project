@@ -385,8 +385,8 @@ export function registerCollectionRoutes(
       if (error instanceof z.ZodError) {
         return res.status(400).json({
           message: "Validation error",
-          errors: error.errors,
-          details: error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
+          errors: error.issues,
+          details: error.issues.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
         });
       }
       if (error.message && (error.message.includes('already exists') || error.message.includes('duplicate'))) {
@@ -429,8 +429,8 @@ export function registerCollectionRoutes(
       if (error instanceof z.ZodError) {
         return res.status(400).json({
           message: "Validation error",
-          errors: error.errors,
-          details: error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
+          errors: error.issues,
+          details: error.issues.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
         });
       }
       if (error.message && (error.message.includes('already exists') || error.message.includes('duplicate'))) {
@@ -474,11 +474,11 @@ export function registerCollectionRoutes(
       res.json(updatedCollection);
     } catch (error: any) {
       if (error instanceof z.ZodError) {
-        console.error("[PATCH /api/collections/:id] Zod validation error:", JSON.stringify(error.errors, null, 2));
+        console.error("[PATCH /api/collections/:id] Zod validation error:", JSON.stringify(error.issues, null, 2));
         return res.status(400).json({
           message: "Validation error",
-          errors: error.errors,
-          details: error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
+          errors: error.issues,
+          details: error.issues.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
         });
       }
       if (error.message && (error.message.includes('already exists') || error.message.includes('duplicate'))) {

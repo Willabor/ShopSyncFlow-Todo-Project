@@ -112,6 +112,53 @@ function classifyKeywordType(keyword: string): 'short-tail' | 'long-tail' | 'ult
   }
 }
 
+const COMPETITION_BY_ENUM_VALUE: Record<number, KeywordMetrics['competition']> = {
+  2: 'LOW',
+  3: 'MEDIUM',
+  4: 'HIGH',
+};
+
+// int64 fields can arrive as number, numeric string, or Long object depending on decoding.
+function toNumber(value: unknown): number {
+  if (value == null) return 0;
+  if (typeof value === 'object' && typeof (value as any).toNumber === 'function') {
+    return (value as any).toNumber();
+  }
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function toCompetition(value: unknown): KeywordMetrics['competition'] {
+  if (typeof value === 'number') return COMPETITION_BY_ENUM_VALUE[value] ?? 'UNSPECIFIED';
+  if (value === 'LOW' || value === 'MEDIUM' || value === 'HIGH') return value;
+  return 'UNSPECIFIED';
+}
+
+/**
+ * Normalize one page of GenerateKeywordIdeas output into KeywordMetrics.
+ * google-ads-api <= 24 returned the ideas array itself; >= 26 returns the raw
+ * GenerateKeywordIdeaResponse ({ results, next_page_token, ... }). Accept both.
+ */
+export function parseKeywordIdeas(response: unknown): KeywordMetrics[] {
+  const ideas: any[] = Array.isArray(response)
+    ? response
+    : ((response as any)?.results ?? []);
+
+  return ideas.map((idea) => {
+    const keyword = idea?.text || '';
+    const m = idea?.keyword_idea_metrics ?? {};
+    return {
+      keyword,
+      monthlySearches: toNumber(m.avg_monthly_searches),
+      competition: toCompetition(m.competition),
+      competitionIndex: toNumber(m.competition_index),
+      lowTopPageBid: toNumber(m.low_top_of_page_bid_micros),
+      highTopPageBid: toNumber(m.high_top_of_page_bid_micros),
+      keywordType: classifyKeywordType(keyword),
+    };
+  });
+}
+
 /**
  * Get keyword metrics from Google Keyword Planner
  * Returns REAL monthly search volumes and competition data
@@ -134,36 +181,27 @@ export async function getKeywordMetrics(
     const config = integration?.config as any;
     const customerId = config?.customerId || process.env.GOOGLE_ADS_CUSTOMER_ID!;
 
-    const response = await customer.keywordPlanIdeas.generateKeywordIdeas({
-      customer_id: customerId,
-      language: 'languageConstants/1000', // English (1000 = en)
-      geo_target_constants: ['geoTargetConstants/2840'], // United States
-      keyword_plan_network: 'GOOGLE_SEARCH', // Google Search only (not display network)
-      keyword_seed: {
-        keywords,
-      },
-    } as any);
-
     const metrics: KeywordMetrics[] = [];
+    let pageToken: string | undefined;
+    let pages = 0;
 
-    for (const idea of response as unknown as any[]) {
-      const keyword = idea.text || '';
-      const monthlySearches = idea.keyword_idea_metrics?.avg_monthly_searches || 0;
-      const competition = idea.keyword_idea_metrics?.competition || 'UNSPECIFIED';
-      const competitionIndex = idea.keyword_idea_metrics?.competition_index || 0;
-      const lowTopPageBid = idea.keyword_idea_metrics?.low_top_of_page_bid_micros || 0;
-      const highTopPageBid = idea.keyword_idea_metrics?.high_top_of_page_bid_micros || 0;
+    // google-ads-api >= 26 no longer auto-paginates this call; follow next_page_token.
+    do {
+      const response: any = await customer.keywordPlanIdeas.generateKeywordIdeas({
+        customer_id: customerId,
+        language: 'languageConstants/1000', // English (1000 = en)
+        geo_target_constants: ['geoTargetConstants/2840'], // United States
+        keyword_plan_network: 'GOOGLE_SEARCH', // Google Search only (not display network)
+        keyword_seed: {
+          keywords,
+        },
+        ...(pageToken ? { page_token: pageToken } : {}),
+      } as any);
 
-      metrics.push({
-        keyword,
-        monthlySearches: Number(monthlySearches),
-        competition: competition as KeywordMetrics['competition'],
-        competitionIndex: Number(competitionIndex),
-        lowTopPageBid: Number(lowTopPageBid),
-        highTopPageBid: Number(highTopPageBid),
-        keywordType: classifyKeywordType(keyword), // Add keyword length classification
-      });
-    }
+      metrics.push(...parseKeywordIdeas(response));
+      pageToken = Array.isArray(response) ? undefined : response?.next_page_token || undefined;
+      pages++;
+    } while (pageToken && pages < 10);
 
     console.log(`✓ Retrieved metrics for ${metrics.length} keywords`);
     metrics.forEach((m) => {

@@ -587,7 +587,7 @@ export function registerRoutes(app: Express): Server {
     } catch (error) {
       console.error("Error updating user:", error);
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: "Invalid input", errors: error.errors });
+        return res.status(400).json({ message: "Invalid input", errors: error.issues });
       }
       res.status(500).json({ message: "Internal server error" });
     }
@@ -663,7 +663,7 @@ export function registerRoutes(app: Express): Server {
     } catch (error) {
       console.error("Error updating profile:", error);
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: "Invalid input", errors: error.errors });
+        return res.status(400).json({ message: "Invalid input", errors: error.issues });
       }
       res.status(500).json({ message: "Internal server error" });
     }
@@ -728,8 +728,8 @@ export function registerRoutes(app: Express): Server {
       console.error("Error message:", error instanceof Error ? error.message : error);
       console.error("Full error:", error);
       if (error instanceof z.ZodError) {
-        console.log("Zod validation error:", error.errors);
-        return res.status(400).json({ message: "Invalid input", errors: error.errors });
+        console.log("Zod validation error:", error.issues);
+        return res.status(400).json({ message: "Invalid input", errors: error.issues });
       }
       return res.status(500).json({ message: "Internal server error" });
     }
@@ -1250,7 +1250,7 @@ export function registerRoutes(app: Express): Server {
       res.status(201).json(vendor);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: "Invalid vendor data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid vendor data", errors: error.issues });
       }
       console.error("Error creating vendor:", error);
       res.status(500).json({ message: "Internal server error" });
@@ -1304,7 +1304,7 @@ export function registerRoutes(app: Express): Server {
       res.json(updatedVendor);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: "Invalid vendor data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid vendor data", errors: error.issues });
       }
       console.error("Error updating vendor:", error);
       res.status(500).json({ message: "Internal server error" });

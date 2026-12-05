@@ -67,7 +67,7 @@ const updateTemplateSchema = createTemplateSchema.partial().extend({
 
 const testTemplateSchema = z.object({
   templateContent: z.string().min(1),
-  variables: z.record(z.union([z.string(), z.number(), z.boolean()])),
+  variables: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
   variableDefinitions: z.array(variableSchema).optional(),
 });
 

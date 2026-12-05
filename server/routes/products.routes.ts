@@ -19,6 +19,7 @@ import { safeErrorMessage } from "../utils/safe-error";
 import { z } from "zod";
 import { insertProductSchema, insertTaskSchema, User } from "@shared/schema";
 import * as handleUtils from "../utils/handleGenerator.js";
+import { legacyZodMessages } from "../utils/zod-legacy-messages";
 
 export function registerProductRoutes(
   app: any,
@@ -88,12 +89,12 @@ export function registerProductRoutes(
       if (error instanceof z.ZodError) {
         console.error("=== VALIDATION ERROR DETAILS ===");
         console.error("Raw request body:", JSON.stringify(req.body, null, 2));
-        console.error("Validation errors:", JSON.stringify(error.errors, null, 2));
+        console.error("Validation errors:", JSON.stringify(error.issues, null, 2));
         console.error("=== END VALIDATION ERROR ===");
 
         // Build user-friendly error messages
         const friendlyMessages: string[] = [];
-        for (const err of error.errors) {
+        for (const err of error.issues) {
           const field = err.path.join('.');
 
           if (field === 'handle' || field === 'product.handle') {
@@ -112,8 +113,8 @@ export function registerProductRoutes(
 
         return res.status(400).json({
           message: friendlyMessages.join('\n\n'),
-          errors: error.errors,
-          details: error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
+          errors: error.issues,
+          details: error.issues.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
         });
       }
       console.error("Error creating product/task:", error);
@@ -135,7 +136,8 @@ export function registerProductRoutes(
       }
 
       console.log('[Content Studio] Creating product with data:', JSON.stringify(req.body, null, 2));
-      const productData = insertProductSchema.parse(req.body);
+      // legacyZodMessages keeps the zod 3 wording this route's error toast shows users
+      const productData = insertProductSchema.parse(req.body, { error: legacyZodMessages });
 
       // AUTO-GENERATE HANDLE: If no handle provided, generate from title
       if (!productData.handle && productData.title) {
@@ -185,11 +187,11 @@ export function registerProductRoutes(
       res.status(201).json(product);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        console.error('[Content Studio] Validation error:', JSON.stringify(error.errors, null, 2));
+        console.error('[Content Studio] Validation error:', JSON.stringify(error.issues, null, 2));
 
         // Build user-friendly error messages
         const friendlyMessages: string[] = [];
-        for (const err of error.errors) {
+        for (const err of error.issues) {
           const field = err.path.join('.');
 
           // Handle-specific error messages
@@ -199,7 +201,7 @@ export function registerProductRoutes(
                 `Product URL (handle) is too long: Maximum ${(err as any).maximum} characters allowed. ` +
                 `Please shorten the product title or manually edit the handle to be more concise.`
               );
-            } else if (err.code === 'invalid_string') {
+            } else if (err.code === 'invalid_format') {
               friendlyMessages.push(
                 `Product URL (handle) format is invalid: ${err.message}. ` +
                 `Handles can only contain lowercase letters (a-z), numbers (0-9), and hyphens (-).`
@@ -224,8 +226,8 @@ export function registerProductRoutes(
 
         return res.status(400).json({
           message: friendlyMessages.join('\n\n'),
-          errors: error.errors,
-          details: error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
+          errors: error.issues,
+          details: error.issues.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
         });
       }
       console.error("Error creating product from Content Studio:", error);
@@ -503,11 +505,11 @@ export function registerProductRoutes(
       res.json(updatedProduct);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        console.error(`Product PATCH validation error for ${req.params.id}:`, error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join('; '));
+        console.error(`Product PATCH validation error for ${req.params.id}:`, error.issues.map(e => `${e.path.join('.')}: ${e.message}`).join('; '));
         return res.status(400).json({
           message: "Validation error",
-          errors: error.errors,
-          details: error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
+          errors: error.issues,
+          details: error.issues.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
         });
       }
       console.error("Error updating product:", error);

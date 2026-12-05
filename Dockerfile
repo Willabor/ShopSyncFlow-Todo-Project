@@ -1,25 +1,25 @@
 # Build stage - install ALL deps for building
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 WORKDIR /app
 
 # Copy package files
-COPY ShopSyncFlow-Todo-Project/package*.json ./
+COPY package*.json ./
 
 # Install all dependencies (dev + prod needed for build)
 RUN npm ci
 
 # Copy source code
-COPY ShopSyncFlow-Todo-Project/. .
+COPY . .
 
 # Build the application
 RUN npm run build
 
 # Production stage - only production deps
-FROM node:20-alpine
+FROM node:22-alpine
 WORKDIR /app
 
 # Copy package files and install production deps only
-COPY ShopSyncFlow-Todo-Project/package*.json ./
+COPY package*.json ./
 RUN npm ci --omit=dev
 
 # Copy built application from builder

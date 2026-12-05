@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { productFormSchema, type ProductFormData } from "@shared/schemas/product-form.schema";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -249,7 +249,8 @@ export default function ProductEditPage() {
 
   // Form state managed by react-hook-form
   const form = useForm<ProductFormData>({
-    resolver: zodResolver(productFormSchema),
+    // defaultValues fill every field, so input and output types coincide at runtime.
+    resolver: zodResolver(productFormSchema) as Resolver<ProductFormData>,
     defaultValues: {
       title: "",
       description: "",

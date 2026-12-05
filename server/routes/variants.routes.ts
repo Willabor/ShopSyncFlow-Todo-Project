@@ -140,7 +140,7 @@ export function registerVariantRoutes(
       if (error instanceof z.ZodError) {
         return res.status(400).json({
           message: "Validation error",
-          errors: error.errors,
+          errors: error.issues,
         });
       }
       console.error("Error creating product option:", error);
@@ -206,7 +206,7 @@ export function registerVariantRoutes(
       if (error instanceof z.ZodError) {
         return res.status(400).json({
           message: "Validation error",
-          errors: error.errors,
+          errors: error.issues,
         });
       }
       console.error("Error updating product option:", error);
@@ -274,7 +274,7 @@ export function registerVariantRoutes(
       if (error instanceof z.ZodError) {
         return res.status(400).json({
           message: "Validation error",
-          errors: error.errors,
+          errors: error.issues,
         });
       }
       console.error("Error creating product variant:", error);
@@ -311,7 +311,7 @@ export function registerVariantRoutes(
       if (error instanceof z.ZodError) {
         return res.status(400).json({
           message: "Validation error",
-          errors: error.errors,
+          errors: error.issues,
         });
       }
       console.error("Error updating product variant:", error);

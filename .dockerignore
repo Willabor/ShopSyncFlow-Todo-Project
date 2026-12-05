@@ -1,6 +1,19 @@
-# Dependencies
-node_modules
+# Build context is this folder (docker-compose: context: .). Patterns are anchored at the
+# root, so nested folders need **/.
+
+# Dependencies — the image installs its own with npm ci; host copies must never overlay them
+**/node_modules
 npm-debug.log
+
+# Runtime data — mounted as a volume (./server/uploads), not baked into the image
+server/uploads
+
+# Database dumps and backups
+backups
+*.dump
+
+# Local tool state
+.claude
 
 # Build outputs
 dist
@@ -14,8 +27,9 @@ coverage
 
 # Environment
 .env
-.env.local
-.env.*.local
+.env.*
+**/.env
+**/.env.*
 
 # IDE
 .vscode

@@ -1,9 +1,12 @@
 import 'dotenv/config';
 import { scrapeGenericProduct } from '../server/services/generic-brand-scraper.service';
-import puppeteer from 'puppeteer-extra';
+import vanillaPuppeteer from 'puppeteer';
+import { addExtra } from 'puppeteer-extra';
 import StealthPlugin from 'puppeteer-extra-plugin-stealth';
 import type { Browser, Page } from 'puppeteer';
 
+// See headless-brand-scraper.service.ts: puppeteer >= 25 must be imported, not required.
+const puppeteer = addExtra(vanillaPuppeteer as any);
 puppeteer.use(StealthPlugin());
 
 type TestCase = {

@@ -215,7 +215,7 @@ export function registerFileRoutes(
         return res.status(400).json({
           success: false,
           error: 'Invalid query parameters',
-          details: queryValidation.error.errors,
+          details: queryValidation.error.issues,
         });
       }
 
@@ -333,7 +333,7 @@ export function registerFileRoutes(
           return res.status(400).json({
             success: false,
             error: 'Invalid request body',
-            details: bodyValidation.error.errors,
+            details: bodyValidation.error.issues,
           });
         }
 
@@ -443,7 +443,7 @@ export function registerFileRoutes(
           return res.status(400).json({
             success: false,
             error: 'Invalid request body',
-            details: bodyValidation.error.errors,
+            details: bodyValidation.error.issues,
           });
         }
 
@@ -643,7 +643,7 @@ export function registerFileRoutes(
           return res.status(400).json({
             success: false,
             error: 'Invalid request body',
-            details: bodyValidation.error.errors,
+            details: bodyValidation.error.issues,
           });
         }
 
