@@ -1,0 +1,127 @@
+/**
+ * Service-level tests for the Shopify publish path. fetch, storage and the db
+ * are mocked: nothing here talks to Shopify or the database.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const storageMock = vi.hoisted(() => ({
+  getProductVariants: vi.fn(),
+  getProductOptions: vi.fn(),
+  updateProduct: vi.fn(),
+  updateProductVariant: vi.fn(),
+}));
+vi.mock('../storage', () => ({ storage: storageMock }));
+
+// Chainable stub for drizzle queries (select().from().where()… resolves to [])
+vi.mock('../db', () => {
+  const chain: any = new Proxy(function () {}, {
+    get: (_t, key) => (key === 'then' ? (resolve: (v: unknown[]) => void) => resolve([]) : chain),
+    apply: () => chain,
+  });
+  return { db: chain };
+});
+
+process.env.SHOPIFY_STORE_URL = 'test-store.myshopify.com';
+process.env.SHOPIFY_ACCESS_TOKEN = 'test-token-not-real';
+
+type Call = { url: string; method: string; body: any };
+let calls: Call[];
+
+function installFetch(createdHandle: string) {
+  calls = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+    const method = (init.method || 'GET').toUpperCase();
+    const body = init.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ url, method, body });
+    const json = (data: unknown) => ({ ok: true, status: 200, json: async () => data, text: async () => JSON.stringify(data) });
+    if (url.includes('/graphql.json')) {
+      return json({ data: { productUpdate: { product: { id: body.variables.input.id, seo: body.variables.input.seo ?? null, category: null }, userErrors: [] } } });
+    }
+    if (method === 'GET' && url.includes('/products.json')) return json({ products: [] });
+    if ((method === 'POST' || method === 'PUT') && /\/products(\/\d+)?\.json/.test(url)) {
+      return json({ product: {
+        id: 111, title: body.product.title, handle: createdHandle, admin_graphql_api_id: 'gid://shopify/Product/111',
+        variants: [{ id: 1, product_id: 111, title: 'Small', sku: '112620', price: '75.00', option1: 'Black', option2: 'Small', option3: null }],
+        images: [],
+      } });
+    }
+    return json({});
+  }));
+}
+
+const baseProduct = {
+  id: 'p1', tenantId: null, title: 'Smoke Rise Men Unbroken Tee - Black', vendor: 'Smoke Rise',
+  handle: 'smoke-rise-men-unbroken-tee-black', description: '<p>x</p>', productType: 'Men-Tops-T-Shirts',
+  tags: '', generatedKeywords: [], images: [], metaTitle: 'Smoke Rise Men Unbroken Tee - Black',
+  metaDescription: 'Shop the Smoke Rise tee.', focusKeyword: null, styleNumber: 'KT26F548', bulletPoints: [],
+  googleCategory: null, shopifyCategoryId: null, shopifyProductId: null, metadata: null,
+} as any;
+
+const variants = [{ id: 'v1', sku: '112620', price: '75.00', option1: 'Black', option2: 'Small', option3: null, weight: '4', weightUnit: 'oz', compareAtPrice: null, barcode: null }];
+const options = [{ id: 'o1', name: 'Color', position: 1, values: ['Black'] }, { id: 'o2', name: 'Size', position: 2, values: ['Small'] }];
+
+describe('ShopifyPublishService', () => {
+  let service: any;
+  beforeEach(async () => {
+    vi.resetModules();
+    storageMock.getProductVariants.mockResolvedValue(variants);
+    storageMock.getProductOptions.mockResolvedValue(options);
+    storageMock.updateProduct.mockResolvedValue({});
+    storageMock.updateProductVariant.mockResolvedValue({});
+    ({ shopifyPublishService: service } = await import('../services/shopify-publish.service'));
+  });
+  afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+  it('#1: create sends SEO through the GraphQL seo input, not seo.* metafields', async () => {
+    installFetch('smoke-rise-men-unbroken-tee-black');
+    const result = await service.publishProduct(baseProduct, false);
+    const create = calls.find((c) => c.method === 'POST' && c.url.includes('/products.json'))!;
+    const nsKeys = (create.body.product.metafields || []).map((m: any) => `${m.namespace}.${m.key}`);
+    expect(nsKeys).not.toContain('seo.title_tag');
+    expect(nsKeys).not.toContain('seo.description_tag');
+    const gql = calls.filter((c) => c.url.includes('/graphql.json')).map((c) => c.body.variables.input);
+    expect(gql).toContainEqual({ id: 'gid://shopify/Product/111', seo: { title: 'Smoke Rise Men Unbroken Tee - Black', description: 'Shop the Smoke Rise tee.' } });
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('#3: a 4 oz variant goes up as 4 oz', async () => {
+    installFetch('smoke-rise-men-unbroken-tee-black');
+    await service.publishProduct(baseProduct, false);
+    const create = calls.find((c) => c.method === 'POST' && c.url.includes('/products.json'))!;
+    expect(create.body.product.variants[0]).toMatchObject({ weight: 4, weight_unit: 'oz' });
+  });
+
+  it('#7: create sends the local handle', async () => {
+    installFetch('smoke-rise-men-unbroken-tee-black');
+    await service.publishProduct(baseProduct, false);
+    const create = calls.find((c) => c.method === 'POST' && c.url.includes('/products.json'))!;
+    expect(create.body.product.handle).toBe('smoke-rise-men-unbroken-tee-black');
+  });
+
+  it('#7: if Shopify adjusts the handle, the local handle is updated to match', async () => {
+    installFetch('smoke-rise-men-unbroken-tee-black-1');
+    await service.publishProduct({ ...baseProduct, tenantId: 't1' }, false);
+    expect(storageMock.updateProduct).toHaveBeenCalledWith('t1', 'p1', { handle: 'smoke-rise-men-unbroken-tee-black-1' });
+  });
+
+  it('#7: update never sends a handle (live URLs are not renamed)', async () => {
+    installFetch('whatever-shopify-has');
+    await service.updateProduct({ ...baseProduct, shopifyProductId: 'gid://shopify/Product/111', handle: 'a-different-local-handle' }, true);
+    const put = calls.find((c) => c.method === 'PUT' && /\/products\/111\.json/.test(c.url))!;
+    expect(put.body.product).not.toHaveProperty('handle');
+    expect(storageMock.updateProduct).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ handle: expect.anything() }));
+  });
+
+  it('#1: a rejected SEO update is returned as a warning, not swallowed', async () => {
+    installFetch('smoke-rise-men-unbroken-tee-black');
+    const realFetch = (globalThis as any).fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
+      if (url.includes('/graphql.json') && String(init.body).includes('"seo"')) {
+        return { ok: true, status: 200, json: async () => ({ data: { productUpdate: { product: null, userErrors: [{ field: ['seo'], message: 'Title is too long' }] } } }) };
+      }
+      return realFetch(url, init);
+    }));
+    const result = await service.publishProduct(baseProduct, false);
+    expect(result.warnings).toEqual(['SEO title/description not saved on Shopify: Title is too long']);
+  });
+});

@@ -25,6 +25,7 @@ import { buildSeoInput, buildVariantWeight } from "./shopify-publish-mapping";
 
 interface ShopifyProductInput {
   title: string;
+  handle?: string;
   body_html: string;
   vendor: string;
   product_type?: string;
@@ -422,8 +423,11 @@ export class ShopifyPublishService {
       }
 
       // Prepare Shopify product data (inventory_quantity set to 0 — per-location handled via GraphQL after create)
+      // Handle is sent on CREATE only (#7). Updates never send it: renaming a live
+      // product's URL on every re-publish would break links and search results.
       const shopifyProduct: ShopifyProductInput = {
         title: product.title,
+        handle: product.handle || undefined,
         body_html: product.description || "",
         vendor: product.vendor,
         product_type: product.productType || undefined,
@@ -444,6 +448,17 @@ export class ShopifyPublishService {
 
       const shopifyProductId = response.product.admin_graphql_api_id;
       const numericId = response.product.id;
+
+      // Shopify may adjust the handle (e.g. add a suffix if it is taken). Keep the
+      // local handle equal to the live one so links built from it are correct.
+      if (product.tenantId && response.product.handle && response.product.handle !== product.handle) {
+        try {
+          await storage.updateProduct(product.tenantId, product.id, { handle: response.product.handle });
+          console.warn(`[Publish] Shopify set handle "${response.product.handle}" (local was "${product.handle}"); local handle updated`);
+        } catch (err) {
+          console.warn(`[Publish] Could not store Shopify handle "${response.product.handle}" locally:`, err);
+        }
+      }
 
       // Save Shopify variant IDs back to local database
       if (response.product.variants && Array.isArray(response.product.variants)) {
