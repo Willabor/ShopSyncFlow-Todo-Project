@@ -3,13 +3,13 @@ FROM node:22-alpine AS builder
 WORKDIR /app
 
 # Copy package files
-COPY ShopSyncFlow-Todo-Project/package*.json ./
+COPY package*.json ./
 
 # Install all dependencies (dev + prod needed for build)
 RUN npm ci
 
 # Copy source code
-COPY ShopSyncFlow-Todo-Project/. .
+COPY . .
 
 # Build the application
 RUN npm run build
@@ -19,7 +19,7 @@ FROM node:22-alpine
 WORKDIR /app
 
 # Copy package files and install production deps only
-COPY ShopSyncFlow-Todo-Project/package*.json ./
+COPY package*.json ./
 RUN npm ci --omit=dev
 
 # Copy built application from builder
