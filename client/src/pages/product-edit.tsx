@@ -829,7 +829,7 @@ export default function ProductEditPage() {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.error || "Failed to generate bullet points");
+        throw new Error(errorData.message || errorData.error || "Failed to generate bullet points");
       }
 
       const data = await response.json();
@@ -837,7 +837,8 @@ export default function ProductEditPage() {
         setBulletPoints(data.bulletPoints);
         toast({
           title: "Bullet points generated",
-          description: `Generated ${data.bulletPoints.length} SEO-optimized bullet points.`,
+          description: data.warning || `Generated ${data.bulletPoints.length} bullet points.`,
+          ...(data.warning ? { variant: "destructive" as const } : {}),
         });
       }
     } catch (error: any) {
@@ -1530,6 +1531,7 @@ export default function ProductEditPage() {
                     value={bulletPoints}
                     onChange={setBulletPoints}
                     focusKeyword={formData.focusKeyword}
+                    vendor={formData.vendor}
                     onGenerateAI={handleGenerateBulletPoints}
                     isGenerating={isGeneratingBulletPoints}
                     disabled={saveMutation.isPending}

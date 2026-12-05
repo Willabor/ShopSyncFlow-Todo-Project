@@ -7,6 +7,7 @@
  */
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { checkSalesPoint, SALES_POINT_MAX_CHARS } from "@shared/sales-point-rules";
 
 // ============================================================================
 // Types
@@ -36,7 +37,15 @@ export interface BulletPointGenerationResult {
   bulletPoints?: string[];
   error?: string;
   tokensUsed?: number;
+  /** Set when fewer bullets than requested passed the rules (#22) */
+  warning?: string;
 }
+
+/** Sends a prompt to a model and returns its text. Gemini by default. */
+export type CompleteFn = (prompt: string) => Promise<string>;
+
+/** Model attempts per request: the first one plus regenerations (#22). */
+export const MAX_ATTEMPTS = 3;
 
 // ============================================================================
 // Main Generation Function
@@ -46,7 +55,8 @@ export interface BulletPointGenerationResult {
  * Generate SEO-optimized bullet points for a product
  */
 export async function generateBulletPoints(
-  request: BulletPointGenerationRequest
+  request: BulletPointGenerationRequest,
+  completeFn?: CompleteFn
 ): Promise<BulletPointGenerationResult> {
   try {
     console.log(`[Bullet Points] Generating bullet points for: ${request.title}`);
@@ -59,9 +69,8 @@ export async function generateBulletPoints(
       };
     }
 
-    // Check if Gemini API key is available
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
+    const complete = completeFn ?? geminiComplete();
+    if (!complete) {
       console.error("[Bullet Points] GEMINI_API_KEY not found in environment");
       return {
         success: false,
@@ -70,45 +79,7 @@ export async function generateBulletPoints(
       };
     }
 
-    // Initialize Gemini client
-    const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
-
-    // Build the prompt
-    const prompt = buildPrompt(request);
-
-    console.log("[Bullet Points] Sending request to Gemini API...");
-
-    // Call Gemini API
-    const result = await model.generateContent(prompt);
-    const response = result.response;
-    const text = response.text();
-
-    console.log("[Bullet Points] Received response from Gemini");
-
-    // Parse the response
-    const bulletPoints = parseResponse(text, request.count || 5);
-
-    if (!bulletPoints || bulletPoints.length === 0) {
-      return {
-        success: false,
-        error: "Failed to parse AI response. Please try again.",
-      };
-    }
-
-    // Validate bullet points
-    const validatedBulletPoints = bulletPoints.map((bp) =>
-      validateAndTruncate(bp, 250)
-    );
-
-    console.log(
-      `[Bullet Points] Generated ${validatedBulletPoints.length} bullet points`
-    );
-
-    return {
-      success: true,
-      bulletPoints: validatedBulletPoints,
-    };
+    return await generateWithRules(request, complete);
   } catch (error: any) {
     console.error("[Bullet Points] Error during generation:", error);
     return {
@@ -118,17 +89,97 @@ export async function generateBulletPoints(
   }
 }
 
+
+// ============================================================================
+// Generation with rule checks (#22)
+// ============================================================================
+
+function geminiComplete(): CompleteFn | null {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+  const genAI = new GoogleGenerativeAI(apiKey);
+  const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+  return async (prompt: string) => {
+    const result = await model.generateContent(prompt);
+    return result.response.text();
+  };
+}
+
+/**
+ * Ask the model, keep the bullets that pass the sales-point rules, and ask
+ * again for the missing ones (telling the model what was wrong), up to
+ * MAX_ATTEMPTS calls. Bullets are never cut to fit: a cut highlight reads
+ * as broken text on Google and Amazon.
+ */
+export async function generateWithRules(
+  request: BulletPointGenerationRequest,
+  complete: CompleteFn
+): Promise<BulletPointGenerationResult> {
+  const count = Math.min(Math.max(request.count || 5, 1), 5);
+  const allowedCaps = request.vendor ? [request.vendor] : [];
+  const accepted: string[] = [];
+  let rejected: Array<{ text: string; problems: string[] }> = [];
+  let attempts = 0;
+
+  while (accepted.length < count && attempts < MAX_ATTEMPTS) {
+    attempts++;
+    const need = count - accepted.length;
+    const prompt = buildPrompt(request, need, accepted, rejected);
+    console.log(`[Bullet Points] Attempt ${attempts}: asking for ${need} bullet point(s)`);
+    const text = await complete(prompt);
+    // Look at every candidate the model returned, not just the first `need`:
+    // a rejected one should not hide a good one behind it
+    const parsed = parseResponse(text, 10) || [];
+
+    rejected = [];
+    for (const raw of parsed) {
+      const bullet = cleanBullet(raw);
+      if (!bullet) continue;
+      const check = checkSalesPoint(bullet, allowedCaps);
+      if (check.ok && !accepted.includes(bullet)) {
+        accepted.push(bullet);
+        if (accepted.length === count) break;
+      } else if (!check.ok) {
+        rejected.push({ text: bullet, problems: check.problems });
+      }
+    }
+    if (rejected.length > 0) {
+      console.log(`[Bullet Points] Attempt ${attempts}: ${rejected.length} rejected:`, rejected.map((r) => r.problems.join("; ")));
+    }
+  }
+
+  if (accepted.length === 0) {
+    return {
+      success: false,
+      error: "The AI could not write bullet points that meet the sales-point rules (max 150 characters, Title Case header, no promotional words). Please try again.",
+    };
+  }
+
+  console.log(`[Bullet Points] Generated ${accepted.length} of ${count} bullet points in ${attempts} attempt(s)`);
+  return {
+    success: true,
+    bulletPoints: accepted,
+    ...(accepted.length < count
+      ? { warning: `Only ${accepted.length} of ${count} bullet points met the rules. Generate again or write the rest by hand.` }
+      : {}),
+  };
+}
+
 // ============================================================================
 // Helper Functions
 // ============================================================================
 
 /**
- * Build the generation prompt following Amazon/SEO best practices
- * See: /volume1/docker/planning/05-shopsyncflow/Bullet-Points-Metafields/RESEARCH.md
+ * Build the generation prompt. The rules are the approved sales-point rules
+ * (#22, shared/sales-point-rules.ts): they serve Amazon bullets and Google
+ * product highlights at once, so Google's stricter limits apply.
  */
-function buildPrompt(request: BulletPointGenerationRequest): string {
-  const count = Math.min(request.count || 5, 5);
-
+export function buildPrompt(
+  request: BulletPointGenerationRequest,
+  count: number,
+  alreadyAccepted: readonly string[] = [],
+  rejected: ReadonlyArray<{ text: string; problems: string[] }> = []
+): string {
   // Clean HTML from description
   const cleanDescription = request.description
     ? stripHtml(request.description)
@@ -136,10 +187,18 @@ function buildPrompt(request: BulletPointGenerationRequest): string {
 
   // Determine the focus keyword
   const focusKeyword = request.focusKeyword || request.title;
+  const firstMustHaveKeyword = alreadyAccepted.length === 0;
 
-  return `You are an expert e-commerce copywriter specializing in SEO-optimized product descriptions for clothing and apparel.
+  const keep = alreadyAccepted.length
+    ? `\nALREADY WRITTEN (do not repeat these benefits):\n${alreadyAccepted.map((b) => `- ${b}`).join("\n")}\n`
+    : "";
+  const fix = rejected.length
+    ? `\nYOUR PREVIOUS ATTEMPT BROKE THE RULES. Rejected:\n${rejected.map((r) => `- "${r.text}" -> ${r.problems.join("; ")}`).join("\n")}\nWrite new ones that follow every rule.\n`
+    : "";
 
-Generate ${count} SEO-optimized bullet points for this product listing.
+  return `You are an e-commerce copywriter for clothing and apparel. You write product bullet points that are used as Amazon bullet points AND Google Shopping product highlights.
+
+Write ${count} bullet point(s) for this product.
 
 PRODUCT INFORMATION:
 - Title: ${request.title}
@@ -149,43 +208,39 @@ PRODUCT INFORMATION:
 - Description excerpt: ${cleanDescription.substring(0, 400)}
 
 TARGET KEYWORD: "${focusKeyword}"
+${keep}${fix}
+HARD RULES (a bullet that breaks any rule is rejected):
+1. MAXIMUM ${SALES_POINT_MAX_CHARS} characters per bullet, counting spaces. Aim for 100-140.
+2. Start with a 2-3 word header in Title Case, then a colon and a space, then the benefit. Example: "Comfortable Fit: ..."
+3. Never write words in ALL CAPS. Only real abbreviations (USA, XL, NFL) may be capitals.
+4. No promotional words: premium, guaranteed, exclusive, best, perfect. No price, sale, shipping, returns, refund or guarantee claims.
+5. No fabric percentages (e.g. "60% cotton") and no care instructions (washing, drying, ironing).
+6. Do not repeat the full product title inside the bullet. Use the space for the benefit.
+7. Only state facts supported by the product information above. Do not invent materials, features or policies.
+8. No emojis, special symbols or HTML. Write each bullet as a phrase with NO period or other punctuation at the end (Amazon style).
+${firstMustHaveKeyword ? `9. The FIRST bullet must include "${focusKeyword}" naturally, or its most important words if the full keyword does not fit.\n` : ""}10. Each bullet covers a different customer benefit.
 
-STRICT REQUIREMENTS:
-1. Start EACH bullet with a 2-3 word HEADER IN ALL CAPS followed by a dash " - "
-2. Keep each bullet between 150-200 characters total (MAXIMUM 230 characters - do NOT exceed)
-3. The FIRST bullet MUST include "${focusKeyword}" naturally in the sentence
-4. Focus on customer BENEFITS, not just features
-5. Use power words: premium, guaranteed, exclusive, effortless, comfortable, durable
-6. Address a different customer need/benefit in each bullet
-7. NO emojis, special symbols, or HTML
-8. End EACH bullet with a period
-9. Tone: professional and benefit-focused
-10. Be CONCISE - aim for 180-200 characters, never exceed 230
+CORRECT EXAMPLES:
+Comfortable Fit: Relaxed through the hip with stretch fabric that moves with you all day
+Clean Finish: Tonal stitching and a flat-felled inseam keep the look sharp after many wears
+Easy Styling: Pairs with sneakers or boots for a casual look that works from day to night
 
-CORRECT FORMAT EXAMPLES:
-PREMIUM QUALITY - Crafted from genuine full-grain leather that develops a rich patina over time, ensuring your ${focusKeyword} looks better with age.
-PERFECT FIT - True-to-size design with modern slim cut flatters all body types while maintaining comfort for all-day wear.
-EASY CARE - Machine washable and tumble dry low, this garment maintains its shape and color wash after wash.
-VERSATILE STYLE - Pairs effortlessly with jeans, chinos, or dress pants for any occasion from casual to semi-formal.
-SATISFACTION GUARANTEED - Backed by our 30-day hassle-free return policy for complete peace of mind with every purchase.
-
-WRONG FORMAT (DO NOT DO THIS):
-- "Premium cotton blend" (too short, no header)
-- "comfortable fabric" (no caps header, too short)
-- "Best quality!" (no header, too short, no period)
+WRONG (rejected):
+"PREMIUM QUALITY - Crafted from ..."  (ALL CAPS header, promotional word, dash instead of colon)
+"Easy Care: Machine wash cold, tumble dry low."  (care instructions)
+"Peace Of Mind: Satisfaction guaranteed with easy returns."  (guarantee and returns claim)
 
 OUTPUT FORMAT:
-Return ONLY a JSON array of ${count} strings. Each string must follow the HEADER - description format.
-No markdown, no explanation, just the JSON array:
-["HEADER ONE - Full description here ending with period.", "HEADER TWO - Full description here ending with period."]
+Return ONLY a JSON array of ${count} string(s). No markdown, no explanation.
+["Header Words: Benefit phrase with no ending punctuation"]
 
-Generate ${count} bullet points now:`;
+Write ${count} bullet point(s) now:`;
 }
 
 /**
  * Parse the AI response to extract bullet points
  */
-function parseResponse(text: string, expectedCount: number): string[] | null {
+export function parseResponse(text: string, expectedCount: number): string[] | null {
   try {
     // Clean the response
     let cleanText = text.trim();
@@ -233,7 +288,7 @@ function parseResponse(text: string, expectedCount: number): string[] | null {
         // Remove leading numbers, dashes, bullets
         return line.replace(/^[\d\-\*\•\.]+\s*/, "").trim();
       })
-      .filter((line) => line.length > 10 && line.length <= 300);
+      .filter((line) => line.length > 10);
 
     if (lines.length >= 1) {
       return lines.slice(0, expectedCount);
@@ -244,32 +299,22 @@ function parseResponse(text: string, expectedCount: number): string[] | null {
 }
 
 /**
- * Validate and truncate a bullet point to max length
+ * Tidy one bullet from the model: trim, unwrap quotes, collapse whitespace,
+ * drop a trailing period.
+ * Never shortens it (#22): length is checked by the rules, and a bullet that is
+ * too long is regenerated instead of cut mid-sentence.
  */
-function validateAndTruncate(text: string, maxLength: number): string {
-  // Clean the text
+export function cleanBullet(text: string): string {
   let cleaned = text.trim();
-
-  // Remove quotes if the entire string is wrapped
   if (
     (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
     (cleaned.startsWith("'") && cleaned.endsWith("'"))
   ) {
     cleaned = cleaned.slice(1, -1);
   }
-
-  // Truncate if too long
-  if (cleaned.length > maxLength) {
-    // Try to truncate at a word boundary
-    const truncated = cleaned.substring(0, maxLength - 3);
-    const lastSpace = truncated.lastIndexOf(" ");
-    if (lastSpace > maxLength * 0.7) {
-      return truncated.substring(0, lastSpace) + "...";
-    }
-    return truncated + "...";
-  }
-
-  return cleaned;
+  // Amazon style: no ending punctuation. Drop a single trailing period the
+  // model may still add (not "..." and not a period inside the text).
+  return cleaned.replace(/\s+/g, " ").trim().replace(/(?<!\.)\.$/, "");
 }
 
 /**
