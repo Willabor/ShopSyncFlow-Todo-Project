@@ -12,10 +12,11 @@ const storageMock = vi.hoisted(() => ({
 }));
 vi.mock('../storage', () => ({ storage: storageMock }));
 
-// Chainable stub for drizzle queries (select().from().where()… resolves to [])
+// Chainable stub for drizzle queries (select().from().where()… resolves to dbRows.rows, [] by default)
+const dbRows = vi.hoisted(() => ({ rows: [] as unknown[] }));
 vi.mock('../db', () => {
   const chain: any = new Proxy(function () {}, {
-    get: (_t, key) => (key === 'then' ? (resolve: (v: unknown[]) => void) => resolve([]) : chain),
+    get: (_t, key) => (key === 'then' ? (resolve: (v: unknown[]) => void) => resolve(dbRows.rows) : chain),
     apply: () => chain,
   });
   return { db: chain };
@@ -38,10 +39,13 @@ function installFetch(createdHandle: string) {
       return json({ data: { productUpdate: { product: { id: body.variables.input.id, seo: body.variables.input.seo ?? null, category: null }, userErrors: [] } } });
     }
     if (method === 'GET' && url.includes('/products.json')) return json({ products: [] });
+    if (method === 'PUT' && /\/variants\/\d+\.json/.test(url)) {
+      return json({ variant: { id: 1, sku: body.variant.sku, inventory_item_id: 501 } });
+    }
     if ((method === 'POST' || method === 'PUT') && /\/products(\/\d+)?\.json/.test(url)) {
       return json({ product: {
         id: 111, title: body.product.title, handle: createdHandle, admin_graphql_api_id: 'gid://shopify/Product/111',
-        variants: [{ id: 1, product_id: 111, title: 'Small', sku: '112620', price: '75.00', option1: 'Black', option2: 'Small', option3: null }],
+        variants: [{ id: 1, product_id: 111, title: 'Small', sku: '112620', price: '75.00', option1: 'Black', option2: 'Small', option3: null, inventory_item_id: 501 }],
         images: [],
       } });
     }
@@ -70,7 +74,7 @@ describe('ShopifyPublishService', () => {
     storageMock.updateProductVariant.mockResolvedValue({});
     ({ shopifyPublishService: service } = await import('../services/shopify-publish.service'));
   });
-  afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+  afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); dbRows.rows = []; });
 
   it('#1: create sends SEO through the GraphQL seo input, not seo.* metafields', async () => {
     installFetch('smoke-rise-men-unbroken-tee-black');
@@ -137,5 +141,38 @@ describe('ShopifyPublishService', () => {
       { src: 'https://cdn.example.com/front.jpg', alt: 'Black crew-neck tee, front view with chest logo' },
       { src: 'https://cdn.example.com/back.jpg', alt: 'Smoke Rise Men Unbroken Tee - Black' },
     ]);
+  });
+
+  it('#5: update does not overwrite stock of variants that already exist on Shopify', async () => {
+    installFetch('whatever');
+    storageMock.getProductVariants.mockResolvedValue([{ ...variants[0], shopifyVariantId: 'gid://shopify/ProductVariant/1' }]);
+    const inv = vi.spyOn(service, 'setupPerLocationInventory').mockResolvedValue(undefined);
+    await service.updateProduct({ ...baseProduct, tenantId: 't1', shopifyProductId: 'gid://shopify/Product/111' }, true);
+    expect(inv).not.toHaveBeenCalled();
+  });
+
+  it('#5: update sets stock only for a variant that is new on Shopify', async () => {
+    installFetch('whatever');
+    storageMock.getProductVariants.mockResolvedValue([{ ...variants[0], shopifyVariantId: null }]);
+    const inv = vi.spyOn(service, 'setupPerLocationInventory').mockResolvedValue(undefined);
+    await service.updateProduct({ ...baseProduct, tenantId: 't1', shopifyProductId: 'gid://shopify/Product/111' }, true);
+    expect(inv).toHaveBeenCalledTimes(1);
+    expect(inv.mock.calls[0][1]).toEqual([expect.objectContaining({ id: 1 })]);
+  });
+
+  it('#5: syncing one existing variant never touches its stock', async () => {
+    installFetch('whatever');
+    storageMock.getProductVariants.mockResolvedValue([{ ...variants[0], shopifyVariantId: 'gid://shopify/ProductVariant/1' }]);
+    // The product has a tenant and QB has stock for this SKU, so the old code pushed it
+    dbRows.rows = [{ ...baseProduct, tenantId: 't1' }];
+    vi.spyOn(service, 'getPerLocationInventory').mockResolvedValue({ '112620': { 'gid://shopify/Location/9': 7 } });
+    vi.spyOn(service, 'getTenantShopifyLocations').mockResolvedValue(['gid://shopify/Location/9']);
+    const setQty = vi.spyOn(service, 'setPerLocationInventory').mockResolvedValue(undefined);
+    const activate = vi.spyOn(service, 'activateInventoryAtLocations').mockResolvedValue(undefined);
+    const result = await service.syncVariantToShopify('p1', 'v1');
+    expect(result.success).toBe(true);
+    expect(setQty).not.toHaveBeenCalled();
+    expect(activate).not.toHaveBeenCalled();
+    expect(calls.some((c) => c.url.includes('/graphql.json'))).toBe(false);
   });
 });

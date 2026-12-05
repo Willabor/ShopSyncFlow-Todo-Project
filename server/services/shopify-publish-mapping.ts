@@ -79,3 +79,31 @@ export function buildVariantWeight(
   if (!mapped) return {};
   return { weight: parsed, weight_unit: mapped };
 }
+
+/** Numeric Shopify id from a REST id or a GraphQL gid ("gid://shopify/ProductVariant/123" → "123"). */
+export function numericShopifyId(id: string | number | null | undefined): string | null {
+  if (id === null || id === undefined || id === "") return null;
+  const s = String(id);
+  return s.includes("/") ? s.split("/").pop() || null : s;
+}
+
+/**
+ * Shopify variants returned by a product update that did not exist on Shopify
+ * before it (#5). Stock belongs to QB/NexusSync once a variant is live, so the
+ * app sets inventory only for these new variants and never overwrites the
+ * quantity of an existing one.
+ *
+ * `knownVariantIds` are the local variants' stored Shopify ids from BEFORE the
+ * update (REST ids or gids).
+ */
+export function newShopifyVariants<T extends { id: number | string }>(
+  knownVariantIds: Iterable<string | number | null | undefined>,
+  returned: readonly T[]
+): T[] {
+  const known = new Set<string>();
+  for (const id of knownVariantIds) {
+    const n = numericShopifyId(id);
+    if (n) known.add(n);
+  }
+  return returned.filter((v) => !known.has(numericShopifyId(v.id) as string));
+}

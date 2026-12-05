@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildSeoInput, toShopifyWeightUnit, buildVariantWeight } from '../services/shopify-publish-mapping';
+import { buildSeoInput, toShopifyWeightUnit, buildVariantWeight, newShopifyVariants, numericShopifyId } from '../services/shopify-publish-mapping';
 
 describe('buildSeoInput (#1: SEO via the GraphQL seo input)', () => {
   it('maps metaTitle/metaDescription to seo.title/seo.description', () => {
@@ -57,5 +57,29 @@ describe('buildVariantWeight', () => {
     expect(buildVariantWeight('-1', 'lb')).toEqual({});
     expect(buildVariantWeight(null, 'lb')).toEqual({});
     expect(buildVariantWeight('', 'lb')).toEqual({});
+  });
+});
+
+describe('newShopifyVariants (#5: stock only for variants new on Shopify)', () => {
+  const returned = [{ id: 1, sku: 'A' }, { id: 2, sku: 'B' }, { id: 3, sku: 'C' }];
+
+  it('variants we already knew are not new (REST ids and gids both match)', () => {
+    expect(newShopifyVariants(['1', 'gid://shopify/ProductVariant/2'], returned)).toEqual([{ id: 3, sku: 'C' }]);
+  });
+  it('a first sync where nothing was known: all are new', () => {
+    expect(newShopifyVariants([null, undefined, ''], returned)).toEqual(returned);
+  });
+  it('all known: nothing is new', () => {
+    expect(newShopifyVariants([1, 2, 3], returned)).toEqual([]);
+  });
+});
+
+describe('numericShopifyId', () => {
+  it('handles gids, numbers and blanks', () => {
+    expect(numericShopifyId('gid://shopify/ProductVariant/42')).toBe('42');
+    expect(numericShopifyId(42)).toBe('42');
+    expect(numericShopifyId('42')).toBe('42');
+    expect(numericShopifyId(null)).toBeNull();
+    expect(numericShopifyId('')).toBeNull();
   });
 });

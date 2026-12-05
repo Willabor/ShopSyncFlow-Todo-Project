@@ -14,14 +14,14 @@
  */
 
 import type { Product, ProductOption, ProductVariant } from "@shared/schema";
-import { items, itemLevels, ssfLocations, products } from "@shared/schema";
+import { items, itemLevels, ssfLocations } from "@shared/schema";
 import { storage } from "../storage";
 import { db } from "../db";
 import { eq, and, inArray, sql, isNotNull } from "drizzle-orm";
 import * as fs from "fs";
 import * as path from "path";
 import { SIZE_ORDER } from "../../shared/size-utils";
-import { buildSeoInput, buildVariantWeight } from "./shopify-publish-mapping";
+import { buildSeoInput, buildVariantWeight, newShopifyVariants } from "./shopify-publish-mapping";
 import { readImageAlts, altForImage } from "@shared/image-alts";
 
 interface ShopifyProductInput {
@@ -553,6 +553,9 @@ export class ShopifyPublishService {
       // DEBUG: Log the options being sent to Shopify
       console.log('DEBUG - Options being sent to Shopify:', JSON.stringify(shopifyProduct.options, null, 2));
 
+      // Shopify variant ids we knew BEFORE this update (#5: stock is set only for new variants)
+      const knownVariantIds = variants.map((v) => v.shopifyVariantId);
+
       // Make API request to UPDATE existing Shopify product
       const response = await this.makeShopifyRequest<ShopifyProductResponse>(
         "PUT",
@@ -572,9 +575,17 @@ export class ShopifyPublishService {
         await this.assignVariantImages(parseInt(numericId), variants, response.product.variants, response.product.images, product);
       }
 
-      // Activate all tenant locations and set per-location inventory (non-blocking)
+      // Inventory only for variants that are NEW on Shopify (#5). Once a variant is
+      // live, QB/NexusSync own its stock; a re-publish must not overwrite it.
       if (product.tenantId && response.product.variants?.length) {
-        await this.setupPerLocationInventory(product.tenantId, response.product.variants, variants);
+        const created = newShopifyVariants(knownVariantIds, response.product.variants);
+        const kept = response.product.variants.length - created.length;
+        if (kept > 0) {
+          console.log(`[Inventory] Update of ${numericId}: ${kept} existing variant(s) keep their Shopify stock`);
+        }
+        if (created.length > 0) {
+          await this.setupPerLocationInventory(product.tenantId, created, variants);
+        }
       }
 
       // Sync Shopify taxonomy category if set (non-blocking)
@@ -629,8 +640,6 @@ export class ShopifyPublishService {
         ? variant.shopifyVariantId.split("/").pop()
         : variant.shopifyVariantId;
 
-      const [product] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
-
       // Prepare variant update data (no inventory_quantity — handled per-location via GraphQL)
       const variantUpdate: any = {
         price: variant.price || "0.00",
@@ -655,21 +664,14 @@ export class ShopifyPublishService {
       Object.assign(variantUpdate, weightFields);
 
       // Update variant in Shopify via REST API
-      const variantResponse = await this.makeShopifyRequest<{ variant: any }>(
+      await this.makeShopifyRequest<{ variant: any }>(
         "PUT",
         `/admin/api/{api_version}/variants/${numericVariantId}.json`,
         { variant: variantUpdate }
       );
 
-      // Set per-location inventory via GraphQL
-      if (product?.tenantId && variant.sku && variantResponse.variant?.inventory_item_id) {
-        const perLocationInv = await this.getPerLocationInventory(product.tenantId, [variant.sku]);
-        if (perLocationInv[variant.sku]) {
-          const locationIds = await this.getTenantShopifyLocations(product.tenantId);
-          await this.activateInventoryAtLocations(variantResponse.variant.inventory_item_id, locationIds);
-          await this.setPerLocationInventory(variantResponse.variant.inventory_item_id, perLocationInv[variant.sku]);
-        }
-      }
+      // No inventory here (#5): this variant already exists on Shopify, and its
+      // stock belongs to QB/NexusSync. Only price, SKU, barcode and weight are synced.
 
       return {
         success: true,
