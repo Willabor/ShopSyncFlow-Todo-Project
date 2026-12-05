@@ -17,6 +17,9 @@
  * weight: { checked, needsRepair, items[] } }. Progress goes to stderr.
  */
 import { pathToFileURL } from "node:url";
+// The app's own SEO gate (one source of truth). Node 22 runs this .ts file
+// directly (type stripping); it is plain, erasable TypeScript.
+import { gateSeoWrite } from "../../shared/seo-gate.ts";
 
 const DEFAULT_TENANT = "00000000-0000-0000-0000-000000000001";
 const API_VERSION = "2024-01"; // same as the app; Shopify serves the oldest supported version
@@ -29,17 +32,25 @@ const UNIT_TO_GQL = { lb: "POUNDS", oz: "OUNCES", g: "GRAMS", kg: "KILOGRAMS" };
 /**
  * What the SEO repair would write for one product, or null if nothing.
  * Decision B (same rule as decideSeoWrite in the app): a field is written only
- * when it is EMPTY on Shopify; a live value is never replaced.
+ * when it is EMPTY on Shopify; a live value is never replaced. Then the app's
+ * SEO gate: a value that breaks a rule is not written; it is listed under
+ * `skipped` with the same rule codes the app logs ([SeoGate] lines).
  */
-export function planSeoRepair(local, live) {
+export function planSeoRepair(local, live, ctx = { productId: "?" }) {
   const want = {};
   const title = (local.metaTitle || "").trim();
   const description = (local.metaDescription || "").trim();
   if (title && !(live?.seo?.title || "").trim()) want.title = title;
   if (description && !(live?.seo?.description || "").trim()) want.description = description;
   if (Object.keys(want).length === 0) return null;
+  const skipped = [];
+  const gated = gateSeoWrite(want, ctx, (line) => {
+    const m = /field=(\w+) rule=(.*)$/.exec(line);
+    skipped.push({ field: m?.[1], rules: m?.[2] });
+  });
   return {
-    wouldWrite: { seo: want },
+    wouldWrite: gated ? { seo: gated } : null,
+    skipped,
     current: { title: live?.seo?.title ?? null, description: live?.seo?.description ?? null },
     leftoverSeoMetafields: (live?.seoMetafields || []).map((m) => m.key),
   };
@@ -113,7 +124,7 @@ async function main() {
 
   const { seoRows, weightRows } = await withReadOnlyDb(async (q) => ({
     seoRows: await q(
-      `select id, title, shopify_product_id, meta_title, meta_description from products
+      `select id, title, vendor, description, shopify_product_id, meta_title, meta_description from products
        where tenant_id = $1 and shopify_product_id is not null
          and (coalesce(trim(meta_title), '') <> '' or coalesce(trim(meta_description), '') <> '')
        order by updated_at desc ${limit ? `limit ${limit}` : ""}`, [tenant]),
@@ -138,7 +149,8 @@ async function main() {
       if (!node) { seoItems.push({ productId: row.id, shopifyProductId: row.shopify_product_id, title: row.title, missingOnShopify: true }); return; }
       const plan = planSeoRepair(
         { metaTitle: row.meta_title, metaDescription: row.meta_description },
-        { seo: node.seo, seoMetafields: node.metafields?.nodes || [] });
+        { seo: node.seo, seoMetafields: node.metafields?.nodes || [] },
+        { productId: row.id, title: row.title, vendor: row.vendor, description: row.description });
       if (plan) seoItems.push({ productId: row.id, shopifyProductId: node.id, title: row.title, ...plan });
     });
     process.stderr.write(`SEO checked ${Math.min(i + BATCH, seoRows.length)}/${seoRows.length}\n`);
@@ -163,7 +175,12 @@ async function main() {
   process.stdout.write(JSON.stringify({
     generatedAt: new Date().toISOString(),
     dryRun: true,
-    seo: { checked: seoRows.length, needsRepair: seoItems.length, items: seoItems },
+    seo: {
+      checked: seoRows.length,
+      needsRepair: seoItems.filter((x) => x.wouldWrite).length,
+      skippedByGate: seoItems.reduce((n, x) => n + (x.skipped?.length ?? 0), 0),
+      items: seoItems,
+    },
     weight: { checked: weightRows.length, needsRepair: weightItems.length, items: weightItems },
   }, null, 2) + "\n");
 }

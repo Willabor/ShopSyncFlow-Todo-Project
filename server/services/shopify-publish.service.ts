@@ -22,6 +22,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { SIZE_ORDER } from "../../shared/size-utils";
 import { buildSeoInput, buildVariantWeight, decideSeoWrite } from "./shopify-publish-mapping";
+import { gateSeoWrite } from "@shared/seo-gate";
 import { readImageAlts, altForImage } from "@shared/image-alts";
 
 interface ShopifyProductInput {
@@ -1126,7 +1127,14 @@ export class ShopifyPublishService {
       if (!live.product) {
         return "SEO title/description not saved on Shopify: product not found when reading its current SEO";
       }
-      seo = decideSeoWrite(local, live.product.seo ?? {});
+      // B: only fields that are empty on Shopify; then the gate: only values
+      // that pass the SEO rules (a skipped field stays as Shopify has it)
+      seo = gateSeoWrite(decideSeoWrite(local, live.product.seo ?? {}), {
+        productId: product.id,
+        title: product.title,
+        vendor: product.vendor,
+        description: product.description,
+      });
     } catch (error) {
       console.warn(`[SeoSync] Could not read live SEO for product ${product.id}; not writing SEO:`, error);
       return `SEO title/description not saved on Shopify: could not read the current SEO (${error instanceof Error ? error.message : String(error)})`;

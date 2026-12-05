@@ -78,6 +78,47 @@ export function copiesDescriptionSentence(bullet: string, description: string): 
   return sentences.some((sent) => sent.includes(body) || body.includes(sent));
 }
 
+/** One failed content rule: a short code for logs/counting, and the message. */
+export interface ContentProblem {
+  rule: "caps" | "promo" | "commerce" | "fabric" | "care";
+  match: string;
+  message: string;
+}
+
+/**
+ * The content rules shared by sales points and SEO fields (#22 rules 3-5):
+ * no ALL CAPS emphasis, no promotional words, no price/shipping/returns claims,
+ * and (unless turned off) no fabric percentage or care instructions.
+ */
+export function contentProblems(
+  text: string,
+  allowedWords: readonly string[] = [],
+  options: { fabricAndCare?: boolean } = {}
+): ContentProblem[] {
+  const t = text.trim();
+  const out: ContentProblem[] = [];
+  const allowed = new Set([...ALLOWED_CAPS, ...allowedWords.flatMap((w) => w.toUpperCase().split(/\s+/))]);
+  const capsWords = (t.match(/\b[A-Z][A-Z'’]{2,}\b/g) || []).filter((w) => {
+    const word = w.replace(/['’]S$/, "");
+    return !allowed.has(word) && !SIZE_TOKEN.test(word);
+  });
+  if (capsWords.length > 0) {
+    const list = Array.from(new Set(capsWords)).join(", ");
+    out.push({ rule: "caps", match: list, message: `ALL CAPS words: ${list}` });
+  }
+  const promo = t.match(PROMO);
+  if (promo) out.push({ rule: "promo", match: promo[0], message: `promotional word: "${promo[0]}"` });
+  const commerce = t.match(COMMERCE);
+  if (commerce) out.push({ rule: "commerce", match: commerce[0].trim(), message: `price/shipping/returns claim: "${commerce[0].trim()}"` });
+  if (options.fabricAndCare !== false) {
+    const pct = t.match(FABRIC_PCT);
+    if (pct) out.push({ rule: "fabric", match: pct[0], message: "fabric percentage" });
+    const care = t.match(CARE);
+    if (care) out.push({ rule: "care", match: care[0], message: `care instruction: "${care[0]}"` });
+  }
+  return out;
+}
+
 /**
  * Check one sales point against the rules. `allowedWords` are extra words that
  * may appear in capitals, e.g. the brand ("DALCOW", "NIKE").
@@ -94,20 +135,7 @@ export function checkSalesPoint(
   if (len > SALES_POINT_MAX_CHARS) problems.push(`too long (${len} > ${SALES_POINT_MAX_CHARS} characters)`);
   if (!HEADER.test(t)) problems.push('must start with a 2-3 word Title Case header and ": "');
 
-  const allowed = new Set([...ALLOWED_CAPS, ...allowedWords.flatMap((w) => w.toUpperCase().split(/\s+/))]);
-  const capsWords = (t.match(/\b[A-Z][A-Z'’]{2,}\b/g) || []).filter((w) => {
-    const word = w.replace(/['’]S$/, "");
-    return !allowed.has(word) && !SIZE_TOKEN.test(word);
-  });
-  if (capsWords.length > 0) problems.push(`ALL CAPS words: ${Array.from(new Set(capsWords)).join(", ")}`);
-
-  const promo = t.match(PROMO);
-  if (promo) problems.push(`promotional word: "${promo[0]}"`);
-  const commerce = t.match(COMMERCE);
-  if (commerce) problems.push(`price/shipping/returns claim: "${commerce[0].trim()}"`);
-  if (FABRIC_PCT.test(t)) problems.push("fabric percentage");
-  const care = t.match(CARE);
-  if (care) problems.push(`care instruction: "${care[0]}"`);
+  for (const p of contentProblems(t, allowedWords)) problems.push(p.message);
 
   if (description && copiesDescriptionSentence(t, description)) {
     warnings.push("copies a description sentence word for word");
