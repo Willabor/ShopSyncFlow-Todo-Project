@@ -1,0 +1,76 @@
+/**
+ * Rules for sales points (custom.custom_sales_point_1..5) — #22.
+ *
+ * One set of bullets serves every channel: Amazon bullet points (via
+ * NexusSync, limit 500) and Google product_highlight (via a Merchant Center
+ * supplemental feed, limit 150). So the strictest rule wins. Approved by
+ * Willabor (Speedy's plan, steps 1-3):
+ *   1. Max 150 characters. A bullet that is too long is regenerated, never cut.
+ *   2. A 2-3 word Title Case header + ": ", then the benefit.
+ *   3. No ALL CAPS for emphasis (abbreviations such as USA or XL are fine).
+ *   4. No promotional words (premium, guaranteed, exclusive, best, perfect),
+ *      no price, shipping, returns or guarantee claims.
+ *   5. No fabric percentage and no care instructions (Amazon has own fields).
+ * Google disapproves products whose highlights use caps for emphasis or
+ * promotional text, which is why rules 3-4 are hard rules, not style advice.
+ */
+
+export const SALES_POINT_MAX_CHARS = 150;
+
+/**
+ * Length as Google counts it: characters, not bytes and not UTF-16 units
+ * ("é", "’" and an emoji are each one). Uses code points.
+ */
+export function salesPointLength(text: string): number {
+  return Array.from(text).length;
+}
+
+/** Short all-caps tokens that are abbreviations, not emphasis. */
+const ALLOWED_CAPS = new Set([
+  "USA", "US", "UK", "NYC", "LA", "NY", "XS", "S", "M", "L", "XL", "XXL", "XXXL",
+  "NFL", "NBA", "MLB", "NHL", "MLS", "NCAA", "UPF", "UV", "DWR", "YKK", "OG", "3D", "HD",
+  "ID", "II", "III", "IV", "TM",
+]);
+
+/** Size tokens such as XXL, XXX (as in "XXX-Large"), XXXXL. */
+const SIZE_TOKEN = /^X{1,5}[SL]?$/;
+
+const PROMO = /\b(premium|guarantee[sd]?|guaranteeing|exclusive(ly)?|best|perfect(ly)?)\b/i;
+const COMMERCE = /(\$\s?\d|\bprices?\b|\bshipping\b|\bships\b|\breturns?\b|\brefunds?\b|\bwarrant(y|ies)\b|\bsale\b|\bdiscount)/i;
+const FABRIC_PCT = /\d{1,3}(\.\d+)?\s?%/;
+const CARE = /(machine[- ]wash|hand[- ]wash|tumble[- ]dry|dry[- ]clean|wash cold|line dry|do not bleach|non-chlorine bleach|\biron\b)/i;
+const HEADER = /^((?:[A-Z][a-z]+|[A-Z]{2,4}|\d+[A-Za-z]*)(?:[ -](?:[A-Z][a-z]+|[A-Z]{2,4}|\d+[A-Za-z]*|and|of|for|to|in|on|with|&)){1,2}): \S/;
+
+export interface SalesPointCheck {
+  ok: boolean;
+  problems: string[];
+}
+
+/**
+ * Check one sales point against the rules. `allowedWords` are extra words that
+ * may appear in capitals, e.g. the brand ("DALCOW", "NIKE").
+ */
+export function checkSalesPoint(text: string, allowedWords: readonly string[] = []): SalesPointCheck {
+  const problems: string[] = [];
+  const t = text.trim();
+  const len = salesPointLength(t);
+  if (len > SALES_POINT_MAX_CHARS) problems.push(`too long (${len} > ${SALES_POINT_MAX_CHARS} characters)`);
+  if (!HEADER.test(t)) problems.push('must start with a 2-3 word Title Case header and ": "');
+
+  const allowed = new Set([...ALLOWED_CAPS, ...allowedWords.flatMap((w) => w.toUpperCase().split(/\s+/))]);
+  const capsWords = (t.match(/\b[A-Z][A-Z'’]{2,}\b/g) || []).filter((w) => {
+    const word = w.replace(/['’]S$/, "");
+    return !allowed.has(word) && !SIZE_TOKEN.test(word);
+  });
+  if (capsWords.length > 0) problems.push(`ALL CAPS words: ${Array.from(new Set(capsWords)).join(", ")}`);
+
+  const promo = t.match(PROMO);
+  if (promo) problems.push(`promotional word: "${promo[0]}"`);
+  const commerce = t.match(COMMERCE);
+  if (commerce) problems.push(`price/shipping/returns claim: "${commerce[0].trim()}"`);
+  if (FABRIC_PCT.test(t)) problems.push("fabric percentage");
+  const care = t.match(CARE);
+  if (care) problems.push(`care instruction: "${care[0]}"`);
+
+  return { ok: problems.length === 0, problems };
+}
