@@ -9,7 +9,9 @@ function run(csv: string): string[][] {
   const dir = mkdtempSync(join(tmpdir(), "sp-cli-"));
   const file = join(dir, "in.csv");
   writeFileSync(file, csv);
-  const out = execFileSync(join(root, "node_modules/.bin/tsx"), [join(root, "scripts/check-sales-points.ts"), file], { stdio: ["ignore", "pipe", "pipe"] }).toString();
+  // process.execPath + tsx's own CLI (not the .bin shim, which is a .cmd on Windows)
+  const tsxCli = join(root, "node_modules/tsx/dist/cli.mjs");
+  const out = execFileSync(process.execPath, [tsxCli, join(root, "scripts/check-sales-points.ts"), file], { stdio: ["ignore", "pipe", "pipe"] }).toString();
   return out.trim().split("\n").map((l) => l.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((c) => c.replace(/^"|"$/g, "").replace(/""/g, '"')));
 }
 
