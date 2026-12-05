@@ -30,8 +30,8 @@
  */
 import * as fs from "fs";
 import { GoogleGenerativeAI } from "@google/generative-ai";
-import { rewriteSalesPoint, salesPointLength, factCode, type CompleteFn, type RewriteInput } from "../shared/sales-point-rewrite";
-import { parseCsv, csvCell, columns, parseAllowedCaps } from "./lib/sales-point-csv";
+import { rewriteSalesPoint, salesPointLength, factCode, type CompleteFn, type RewriteInput } from "../shared/sales-point-rewrite.ts";
+import { parseCsv, csvCell, columns, parseAllowedCaps } from "./lib/sales-point-csv.ts";
 
 const OUT_COLUMNS = [
   "product_id", "key", "vendor", "title", "old_text", "new_text", "old_length", "new_length", "pass",

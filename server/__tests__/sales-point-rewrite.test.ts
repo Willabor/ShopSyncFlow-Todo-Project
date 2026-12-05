@@ -38,6 +38,12 @@ describe("fact guard", () => {
     expect(findNewFacts("Clean Look: Matches the pants.", ["Clean look that matches the pants."])).toEqual([]);
   });
 
+  it("codes that start with a digit (3D, 5XL, 42W) are not names; text equal to the old text has no new facts", () => {
+    const old = "3D Patch Detail: Bold 3D patch joggers in sizes 30W through 42W and small to 5XL";
+    expect(findNewFacts(old, [old])).toEqual([]);
+    expect(findNewFacts("Patch Detail: Joggers with a 4D patch", [old])).toEqual([{ rule: "number", match: "4" }]);
+  });
+
   it("allowed_caps names are not new facts", () => {
     expect(findNewFacts("Tribute Tee: A tee that honors DMX", ["A DMX tribute tee"], ["DMX"])).toEqual([]);
   });

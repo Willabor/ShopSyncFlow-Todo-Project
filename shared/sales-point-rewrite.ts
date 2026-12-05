@@ -15,7 +15,7 @@
  *   - no candidate passes -> new_text stays EMPTY, the last candidate is kept
  *     in last_candidate for a person to read, flag says why. Never forced.
  */
-import { checkSalesPoint, salesPointLength } from "./sales-point-rules";
+import { checkSalesPoint, salesPointLength } from "./sales-point-rules.ts";
 
 export const REWRITE_MAX_ATTEMPTS = 3;
 
@@ -129,7 +129,9 @@ export function findNewFacts(newText: string, sources: string[], allowedCaps: st
   const caps = new Set(allowedCaps.map((c) => c.toLowerCase()));
   const bodyWords = body.split(/\s+/);
   bodyWords.forEach((w, i) => {
-    const word = w.replace(/^[^\p{L}]+|[^\p{L}\p{N}'’-]+$/gu, "").replace(/['’]s$/i, "");
+    // strip punctuation only: "3D" and "5XL" start with a digit and are not
+    // names (their numbers are checked by the number rule)
+    const word = w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}'’-]+$/gu, "").replace(/['’]s$/i, "");
     if (!/^\p{Lu}/u.test(word)) return;
     if (i === 0) return; // first word of the benefit may be capitalised as a sentence start
     const lower = word.toLowerCase();
