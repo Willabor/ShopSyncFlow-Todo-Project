@@ -138,6 +138,28 @@ export function diffJson(a, b, path = "") {
   return keys.flatMap((k) => diffJson(a[k], b[k], ta === "array" ? `${path}[${k}]` : path ? `${path}.${k}` : String(k)));
 }
 
+/**
+ * A diff between two empty reads is "0 diffs" too, so each read must prove it
+ * returned real data: REST 200, a product on both APIs, and the counts.
+ */
+export function readSanity(read) {
+  const counts = {
+    restStatus: read.restStatus,
+    restVariants: read.rest?.variants?.length ?? 0,
+    restImages: read.rest?.images?.length ?? 0,
+    graphqlVariants: read.graphql?.variants?.edges?.length ?? read.graphql?.variants?.nodes?.length ?? 0,
+    graphqlImages: read.graphql?.images?.edges?.length ?? read.graphql?.images?.nodes?.length ?? 0,
+  };
+  const problems = [];
+  if (read.restStatus !== 200) problems.push(`REST status ${read.restStatus}`);
+  if (!read.rest) problems.push("REST returned no product");
+  if (!read.graphql) problems.push("GraphQL returned no product");
+  if (counts.restVariants === 0) problems.push("REST returned 0 variants");
+  if (counts.graphqlVariants === 0) problems.push("GraphQL returned 0 variants");
+  if (read.graphqlErrors?.length) problems.push(`${read.graphqlErrors.length} GraphQL error(s)`);
+  return { ...counts, problems };
+}
+
 const pick = (obj, keys) => Object.fromEntries(keys.map((k) => [k, obj?.[k] ?? null]));
 
 function storeBase() {
@@ -216,14 +238,22 @@ async function main() {
         skuSearch: diffJson(byVersion[base].skuSearch, byVersion[v].skuSearch),
       };
     }
+    const sanity = Object.fromEntries(versions.map((v) => [v, readSanity(byVersion[v])]));
     report.products.push({
       id,
+      ok: Object.values(sanity).every((x) => x.problems.length === 0),
+      sanity,
       served: Object.fromEntries(versions.map((v) => [v, byVersion[v].served])),
       errors: Object.fromEntries(versions.map((v) => [v, byVersion[v].graphqlErrors])),
       diffs,
     });
   }
+  report.ok = report.products.every((p) => p.ok);
   process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+  if (!report.ok) {
+    process.stderr.write("FAILED: at least one version did not return real data (see sanity); '0 diffs' means nothing here.\n");
+    process.exit(2);
+  }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
