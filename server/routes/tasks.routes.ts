@@ -251,12 +251,12 @@ export function registerTaskRoutes(
       if (error instanceof z.ZodError) {
         console.error("=== VALIDATION ERROR DETAILS ===");
         console.error("Raw request body:", JSON.stringify(req.body, null, 2));
-        console.error("Validation errors:", JSON.stringify(error.errors, null, 2));
+        console.error("Validation errors:", JSON.stringify(error.issues, null, 2));
         console.error("=== END VALIDATION ERROR ===");
         return res.status(400).json({
           message: "Validation error",
-          errors: error.errors,
-          details: error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
+          errors: error.issues,
+          details: error.issues.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
         });
       }
       console.error("Error creating task:", error);
@@ -300,7 +300,7 @@ export function registerTaskRoutes(
         notes: z.string().optional(),
         priority: z.enum(["high", "medium", "low"]).optional(),
         slaDeadline: z.string().datetime().optional().transform(val => val ? new Date(val) : undefined),
-        checklist: z.record(z.any()).optional(),
+        checklist: z.record(z.string(), z.any()).optional(),
         product: z.object({
           title: z.string().optional(),
           description: z.string().optional(),
@@ -499,7 +499,7 @@ export function registerTaskRoutes(
       res.status(201).json(newStep);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: "Validation error", errors: error.errors });
+        return res.status(400).json({ message: "Validation error", errors: error.issues });
       }
       console.error("Error creating task step:", error);
       res.status(500).json({ message: "Internal server error" });
@@ -562,7 +562,7 @@ export function registerTaskRoutes(
       res.json(updatedStep);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: "Validation error", errors: error.errors });
+        return res.status(400).json({ message: "Validation error", errors: error.issues });
       }
       console.error("Error updating task step:", error);
       res.status(500).json({ message: "Internal server error" });
@@ -642,7 +642,7 @@ export function registerTaskRoutes(
       res.status(201).json(createdSteps);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: "Validation error", errors: error.errors });
+        return res.status(400).json({ message: "Validation error", errors: error.issues });
       }
       console.error("Error applying template steps:", error);
       res.status(500).json({ message: "Internal server error" });
@@ -697,7 +697,7 @@ export function registerTaskRoutes(
       res.status(201).json(newTemplate);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: "Validation error", errors: error.errors });
+        return res.status(400).json({ message: "Validation error", errors: error.issues });
       }
       console.error("Error creating step template:", error);
       res.status(500).json({ message: "Internal server error" });
@@ -731,7 +731,7 @@ export function registerTaskRoutes(
       res.json(updatedTemplate);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: "Validation error", errors: error.errors });
+        return res.status(400).json({ message: "Validation error", errors: error.issues });
       }
       console.error("Error updating step template:", error);
       res.status(500).json({ message: "Internal server error" });
@@ -775,7 +775,7 @@ export function registerTaskRoutes(
       res.json({ message: "Template reordered successfully" });
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: "Validation error", errors: error.errors });
+        return res.status(400).json({ message: "Validation error", errors: error.issues });
       }
       console.error("Error reordering step template:", error);
       res.status(500).json({ message: "Internal server error" });
@@ -980,7 +980,7 @@ export function registerTaskRoutes(
       res.status(201).json(newLink);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: "Validation error", errors: error.errors });
+        return res.status(400).json({ message: "Validation error", errors: error.issues });
       }
       console.error("Error adding link:", error);
       res.status(500).json({ message: "Internal server error" });

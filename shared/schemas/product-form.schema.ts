@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const productFormSchema = z.object({
-  title: z.string().min(1, "Title is required").max(300),
+  title: z.string().min(1, "Title is required").max(300, "String must contain at most 300 character(s)"),
   description: z.string().default(""),
   styleNumber: z.string().default(""),
   vendor: z.string().default(""),

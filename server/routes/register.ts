@@ -167,7 +167,7 @@ router.post('/send-code', async (req: Request, res: Response) => {
     if (!parsed.success) {
       return res.status(400).json({
         error: 'Invalid email address',
-        details: parsed.error.errors
+        details: parsed.error.issues
       });
     }
 
@@ -276,7 +276,7 @@ router.post('/verify-code', async (req: Request, res: Response) => {
     if (!parsed.success) {
       return res.status(400).json({
         error: 'Invalid request data',
-        details: parsed.error.errors
+        details: parsed.error.issues
       });
     }
 
@@ -451,7 +451,7 @@ router.post('/register', async (req: Request, res: Response) => {
     if (!parsed.success) {
       return res.status(400).json({
         error: 'Validation failed',
-        details: parsed.error.errors
+        details: parsed.error.issues
       });
     }
 

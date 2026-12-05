@@ -245,8 +245,8 @@ export function registerCategoriesRoutes(
       if (error instanceof z.ZodError) {
         return res.status(400).json({
           message: "Validation error",
-          errors: error.errors,
-          details: error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
+          errors: error.issues,
+          details: error.issues.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
         });
       }
       // Check for duplicate errors from storage layer
@@ -291,8 +291,8 @@ export function registerCategoriesRoutes(
       if (error instanceof z.ZodError) {
         return res.status(400).json({
           message: "Validation error",
-          errors: error.errors,
-          details: error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
+          errors: error.issues,
+          details: error.issues.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')
         });
       }
       // Check for duplicate errors from storage layer
