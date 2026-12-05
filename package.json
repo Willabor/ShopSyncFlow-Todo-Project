@@ -177,6 +177,23 @@
   "overrides": {
     "vitest": {
       "vite": "^7.3.8"
-    }
+    },
+    "archiver-utils": {
+      "glob": "^14.0.7"
+    },
+    "rimraf@3": {
+      "glob": "^14.0.7"
+    },
+    "exceljs": {
+      "uuid": "^11.1.1"
+    },
+    "@tailwindcss/typography": {
+      "postcss-selector-parser": "^6.1.6"
+    },
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.25.0"
+    },
+    "sucrase": "^3.35.1",
+    "picomatch@^2": "^2.3.2"
   }
 }
