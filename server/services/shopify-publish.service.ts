@@ -22,6 +22,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { SIZE_ORDER } from "../../shared/size-utils";
 import { buildSeoInput, buildVariantWeight } from "./shopify-publish-mapping";
+import { readImageAlts, altForImage } from "@shared/image-alts";
 
 interface ShopifyProductInput {
   title: string;
@@ -946,12 +947,15 @@ export class ShopifyPublishService {
     }
 
     const images: ShopifyProductInput["images"] = [];
+    // Per-image alt text from metadata.imageAlts; product title only as fallback (#7)
+    const alts = readImageAlts(product.metadata);
 
     for (const url of product.images) {
+      const alt = altForImage(url, alts, product.title || "");
       if (url.startsWith("http://") || url.startsWith("https://")) {
         // External URL - ensure HTTPS for Shopify compatibility
         const secureUrl = url.replace(/^http:\/\//, "https://");
-        images.push({ src: secureUrl, alt: product.title || "" });
+        images.push({ src: secureUrl, alt });
       } else if (url.startsWith("/uploads/")) {
         // Local upload - read file from disk and send as base64
         try {
@@ -959,7 +963,7 @@ export class ShopifyPublishService {
           if (fs.existsSync(filePath)) {
             const fileData = fs.readFileSync(filePath);
             const base64 = fileData.toString("base64");
-            images.push({ attachment: base64, alt: product.title || "" });
+            images.push({ attachment: base64, alt });
           } else {
             console.warn(`[Publish] Local image not found, skipping: ${filePath}`);
           }
@@ -968,7 +972,7 @@ export class ShopifyPublishService {
         }
       } else {
         // Unknown format - try as src anyway
-        images.push({ src: url, alt: product.title || "" });
+        images.push({ src: url, alt });
       }
     }
 

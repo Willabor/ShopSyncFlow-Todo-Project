@@ -124,4 +124,18 @@ describe('ShopifyPublishService', () => {
     const result = await service.publishProduct(baseProduct, false);
     expect(result.warnings).toEqual(['SEO title/description not saved on Shopify: Title is too long']);
   });
+
+  it('#7b: each image is sent with its own alt text; title only as fallback', async () => {
+    installFetch('smoke-rise-men-unbroken-tee-black');
+    await service.publishProduct({
+      ...baseProduct,
+      images: ['https://cdn.example.com/front.jpg', 'https://cdn.example.com/back.jpg'],
+      metadata: { styleNumber: 'KT26F548', imageAlts: { 'https://cdn.example.com/front.jpg': 'Black crew-neck tee, front view with chest logo' } },
+    }, false);
+    const create = calls.find((c) => c.method === 'POST' && c.url.includes('/products.json'))!;
+    expect(create.body.product.images).toEqual([
+      { src: 'https://cdn.example.com/front.jpg', alt: 'Black crew-neck tee, front view with chest logo' },
+      { src: 'https://cdn.example.com/back.jpg', alt: 'Smoke Rise Men Unbroken Tee - Black' },
+    ]);
+  });
 });

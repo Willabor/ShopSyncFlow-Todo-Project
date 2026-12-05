@@ -82,6 +82,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { readImageAlts, cleanImageAlts } from "@shared/image-alts";
 
 export default function ProductEditPage() {
   const [, params] = useRoute("/products/:id/edit");
@@ -307,6 +308,8 @@ export default function ProductEditPage() {
       if (product.images && Array.isArray(product.images)) {
         setImages(product.images);
       }
+      // Initialize per-image alt text (stored in metadata.imageAlts)
+      setLocalAltTexts(readImageAlts(product.metadata));
       // Initialize tags (convert comma-separated string to array)
       if (product.tags) {
         const tagsArray = product.tags.split(',').map((tag: string) => tag.trim()).filter((tag: string) => tag);
@@ -492,8 +495,8 @@ export default function ProductEditPage() {
     }));
 
     toast({
-      title: "Alt text saved",
-      description: "The alt text has been updated.",
+      title: "Alt text updated",
+      description: "Click Save to store it with the product. It is sent to Shopify on the next publish.",
     });
   };
 
@@ -552,6 +555,7 @@ export default function ProductEditPage() {
             shopifyCategoryId: shopifyCategoryId || null,
             shopifyCategoryPath: shopifyCategoryPath || null,
             bulletPoints: bulletPoints, // Include bullet points
+            metadata: { imageAlts: cleanImageAlts(localAltTexts, images) },
           }),
         });
 
@@ -579,6 +583,11 @@ export default function ProductEditPage() {
           shopifyCategoryId: shopifyCategoryId || null,
           shopifyCategoryPath: shopifyCategoryPath || null,
           bulletPoints: bulletPoints, // Include bullet points
+          // Keep other metadata keys; replace only the alt-text map
+          metadata: {
+            ...((product?.metadata && typeof product.metadata === "object") ? product.metadata : {}),
+            imageAlts: cleanImageAlts(localAltTexts, images),
+          },
         }),
       });
       if (!productResponse.ok) {
