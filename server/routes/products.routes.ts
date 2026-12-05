@@ -20,6 +20,7 @@ import { z } from "zod";
 import { insertProductSchema, insertTaskSchema, User } from "@shared/schema";
 import * as handleUtils from "../utils/handleGenerator.js";
 import { legacyZodMessages } from "../utils/zod-legacy-messages";
+import { shouldAutoRenameHandle } from "../utils/handle-policy";
 
 export function registerProductRoutes(
   app: any,
@@ -491,15 +492,22 @@ export function registerProductRoutes(
       const updates = updateSchema.parse(cleanedBody);
 
       // AUTO-GENERATE HANDLE: If title is being changed and no explicit handle provided,
-      // automatically generate a new SEO-friendly handle from the new title
-      // This ensures URL handle stays in sync when Content Studio updates the title
-      if (updates.title && updates.title !== product.title && !cleanedBody.handle) {
+      // generate a new SEO-friendly handle from the new title, but only while the
+      // product is not on Shopify yet (#21): a live product's URL is never renamed
+      // by updates, so a local rename would only drift from the live handle.
+      if (shouldAutoRenameHandle({
+        newTitle: updates.title,
+        currentTitle: product.title,
+        explicitHandle: cleanedBody.handle,
+        shopifyProductId: product.shopifyProductId,
+      })) {
+        const newTitle = updates.title as string;
         try {
-          const baseHandle = handleUtils.generateHandleFromTitle(updates.title);
+          const baseHandle = handleUtils.generateHandleFromTitle(newTitle);
           // Make it unique, excluding current product from uniqueness check
           const uniqueHandle = await handleUtils.generateUniqueHandleFromDb(baseHandle, req.params.id);
           updates.handle = uniqueHandle;
-          console.log(`Auto-generated handle for title change: "${updates.title}" -> "${uniqueHandle}"`);
+          console.log(`Auto-generated handle for title change: "${newTitle}" -> "${uniqueHandle}"`);
         } catch (handleError) {
           // Log but don't fail the update - handle generation is a nice-to-have
           console.warn('Failed to auto-generate handle:', handleError);
