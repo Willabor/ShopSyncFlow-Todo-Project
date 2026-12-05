@@ -64,6 +64,7 @@ import {
 } from "lucide-react";
 import type { Product } from "@shared/schema";
 import { publishAsActiveFor } from "@/lib/publish-status";
+import { isPublishInterrupted } from "@shared/publish-lock";
 
 type StatusFilter = "all" | "local_draft" | "draft" | "active" | "archived";
 type ViewMode = "table" | "grid";
@@ -583,7 +584,7 @@ export default function ProductsPage() {
                           <StatusBadge status={product.status} />
                         </TableCell>
                         <TableCell>
-                          <PublishStatusBadge status={product.publishStatus} />
+                          <PublishStatusBadge status={isPublishInterrupted(product) ? "failed" : product.publishStatus} />
                         </TableCell>
                         <TableCell>
                           <TooltipProvider>
@@ -631,7 +632,7 @@ export default function ProductsPage() {
                                   <RefreshCw className="mr-2 h-4 w-4" />
                                   Update on Shopify
                                 </DropdownMenuItem>
-                              ) : product.publishStatus === "failed" ? (
+                              ) : product.publishStatus === "failed" || isPublishInterrupted(product) ? (
                                 <DropdownMenuItem onClick={() => handlePublishProduct(product.id, publishAsActiveFor(product))}>
                                   <AlertCircle className="mr-2 h-4 w-4" />
                                   Retry Publish to Shopify

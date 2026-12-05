@@ -5,6 +5,7 @@ import { shopifyPublishService } from "../services/shopify-publish.service.js";
 import { shopifyImportService } from "../services/shopify-import.service.js";
 import * as handleUtils from "../utils/handleGenerator.js";
 import { safeErrorMessage } from "../utils/safe-error.js";
+import { isPublishInProgress } from "@shared/publish-lock";
 
 export function registerHandleRoutes(
   app: Express,
@@ -37,6 +38,12 @@ export function registerHandleRoutes(
       const product = await storage.getProduct(tenantId, productId);
       if (!product) {
         return res.status(404).json({ message: "Product not found" });
+      }
+
+      // A publish of this product is running right now: don't start a second one (#11).
+      // An old "publishing" (server died mid-publish) is not blocking: it is retried.
+      if (isPublishInProgress(product)) {
+        return res.status(409).json({ message: "This product is already being published. Wait a moment and refresh." });
       }
 
       // Check if already published - if so, UPDATE instead of CREATE
@@ -127,11 +134,16 @@ export function registerHandleRoutes(
           warnings,
         });
       } catch (publishError: any) {
-        // Update status to "failed" with error message - MULTI-TENANT
-        await storage.updateProduct(tenantId, productId, {
-          publishStatus: "failed",
-          publishError: publishError.message,
-        });
+        // Update status to "failed" with error message - MULTI-TENANT.
+        // If even that write fails, still report the original error (#11).
+        try {
+          await storage.updateProduct(tenantId, productId, {
+            publishStatus: "failed",
+            publishError: publishError.message,
+          });
+        } catch (statusError) {
+          console.error(`[Publish] Could not mark product ${productId} as failed:`, statusError);
+        }
 
         throw publishError;
       }

@@ -83,6 +83,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { readImageAlts, cleanImageAlts } from "@shared/image-alts";
+import { isPublishInProgress, isPublishInterrupted } from "@shared/publish-lock";
 
 export default function ProductEditPage() {
   const [, params] = useRoute("/products/:id/edit");
@@ -944,12 +945,12 @@ export default function ProductEditPage() {
                         <span className="mr-1">🟢</span>
                         Published to Shopify
                       </Badge>
-                    ) : product.publishStatus === "publishing" ? (
+                    ) : isPublishInProgress(product) ? (
                       <Badge variant="outline" className="bg-blue-500 text-white border-0 text-xs animate-pulse">
                         <span className="mr-1">🔄</span>
                         Publishing...
                       </Badge>
-                    ) : product.publishStatus === "failed" ? (
+                    ) : product.publishStatus === "failed" || isPublishInterrupted(product) ? (
                       <Badge variant="outline" className="bg-red-500 text-white border-0 text-xs">
                         <span className="mr-1">🔴</span>
                         Failed to Publish
@@ -968,6 +969,11 @@ export default function ProductEditPage() {
                     {product.publishStatus === "failed" && product.publishError && (
                       <span className="text-xs text-red-600 max-w-md">
                         Error: {product.publishError}
+                      </span>
+                    )}
+                    {isPublishInterrupted(product) && (
+                      <span className="text-xs text-red-600 max-w-md">
+                        The last publish was interrupted. Check the product on Shopify, then retry.
                       </span>
                     )}
                   </div>
@@ -1003,19 +1009,19 @@ export default function ProductEditPage() {
                   ref={publishTriggerRef}
                   variant="default"
                   onClick={handlePublishClick}
-                  disabled={publishToShopifyMutation.isPending || product.publishStatus === "publishing"}
+                  disabled={publishToShopifyMutation.isPending || isPublishInProgress(product)}
                 >
-                  {publishToShopifyMutation.isPending || product.publishStatus === "publishing" ? (
+                  {publishToShopifyMutation.isPending || isPublishInProgress(product) ? (
                     <>
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      {product.publishStatus === "publishing" ? "Publishing..." : "Processing..."}
+                      {isPublishInProgress(product) ? "Publishing..." : "Processing..."}
                     </>
                   ) : product.publishStatus === "published" ? (
                     <>
                       <RefreshCw className="mr-2 h-4 w-4" />
                       Update on Shopify
                     </>
-                  ) : product.publishStatus === "failed" ? (
+                  ) : product.publishStatus === "failed" || isPublishInterrupted(product) ? (
                     <>
                       <AlertCircle className="mr-2 h-4 w-4" />
                       Retry Publish to Shopify
