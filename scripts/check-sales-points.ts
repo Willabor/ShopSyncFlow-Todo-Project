@@ -17,33 +17,7 @@
  */
 import * as fs from "fs";
 import { checkSalesPoint, salesPointLength } from "../shared/sales-point-rules";
-
-/** RFC 4180 CSV: quoted fields, "" escapes, newlines inside quotes. */
-function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (quoted) {
-      if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
-      else if (c === '"') quoted = false;
-      else field += c;
-    } else if (c === '"') quoted = true;
-    else if (c === ",") { row.push(field); field = ""; }
-    else if (c === "\n" || c === "\r") {
-      if (c === "\r" && text[i + 1] === "\n") i++;
-      row.push(field); field = "";
-      if (row.some((f) => f !== "")) rows.push(row);
-      row = [];
-    } else field += c;
-  }
-  if (field !== "" || row.length) { row.push(field); rows.push(row); }
-  return rows;
-}
-
-const csvCell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+import { parseCsv, csvCell, parseAllowedCaps } from "./lib/sales-point-csv";
 
 const file = process.argv[2];
 if (!file) {
@@ -57,14 +31,6 @@ const iCaps = col("allowed_caps");
 if (iId < 0 || iKey < 0 || iText < 0) {
   console.error(`Missing column(s). Need product_id, key, text. Found: ${header.join(", ")}`);
   process.exit(2);
-}
-
-function parseAllowedCaps(raw: string | undefined): { words: string[]; invalid: string[] } {
-  const tokens = (raw ?? "").split(/[\s,;]+/).map((t) => t.trim()).filter(Boolean);
-  // Only capitals tokens (letters, digits, - . & ') may be exempted; this column
-  // cannot switch off any other rule.
-  const ok = (t: string) => /^[A-Z0-9][A-Z0-9'’.&-]*$/.test(t) && /[A-Z]/.test(t);
-  return { words: tokens.filter(ok), invalid: tokens.filter((t) => !ok(t)) };
 }
 
 const results = data.map((r) => {
