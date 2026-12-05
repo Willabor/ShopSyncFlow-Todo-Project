@@ -582,7 +582,7 @@ async function fetchHtml(url: string): Promise<string | null> {
   }
 }
 
-function parseProductPage(html: string, productUrl: string, searchCriteria: SearchCriteria) {
+export function parseProductPage(html: string, productUrl: string, searchCriteria: SearchCriteria) {
   const $ = cheerio.load(html);
 
   const title =
@@ -606,8 +606,10 @@ function parseProductPage(html: string, productUrl: string, searchCriteria: Sear
   const variants = extractVariantsFromJsonLd($);
   const sizeChartImage = findSizeChartImage($, productUrl);
 
-  const material = extractPattern(fullText, /(material|fabric|composition)[^:]{0,40}:\s*([^\n\.]+)/i);
-  const care = extractPattern(fullText, /(care|wash|cleaning)[^:]{0,40}:\s*([^\n\.]+)/i);
+  // #16: a "." followed by a digit is a decimal point, not the end of the
+  // sentence, so "Fabric: 5.3 oz cotton" keeps "5.3 oz cotton" (was "5").
+  const material = extractPattern(fullText, /(material|fabric|composition)[^:]{0,40}:\s*((?:[^\n.]|\.(?=\d))+)/i);
+  const care = extractPattern(fullText, /(care|wash|cleaning)[^:]{0,40}:\s*((?:[^\n.]|\.(?=\d))+)/i);
 
   return {
     title,
@@ -645,27 +647,36 @@ function findDescriptionHtml($: CheerioAPI): string | undefined {
   return undefined;
 }
 
-function extractFeatureList($: CheerioAPI, descriptionHtml?: string): string[] {
+/**
+ * #16: features come only from the product description's own lists. This used
+ * to fall back to `main li` and then to every <li> on the page, so menus,
+ * breadcrumbs and footer links ("Shop All", "Contact Us") became "features".
+ * Navigation-like lists and items that are only a link are skipped; no
+ * description list means no features (never page chrome).
+ */
+const NON_CONTENT_ANCESTORS =
+  'nav, header, footer, [role="navigation"], [class*="breadcrumb"], [class*="menu"], [class*="nav"]';
+
+export function extractFeatureList($: CheerioAPI, descriptionHtml?: string): string[] {
   const features = new Set<string>();
-  const addFeature = (value: string | undefined) => {
-    const normalized = (value || '').replace(/\s+/g, ' ').trim();
-    if (normalized.length > 0 && normalized.length < 180) {
-      features.add(normalized);
-    }
+  const addFrom = (root: CheerioAPI, el: any) => {
+    const item = root(el);
+    if (item.closest(NON_CONTENT_ANCESTORS).length > 0) return;
+    const text = item.text().replace(/\s+/g, ' ').trim();
+    if (text.length === 0 || text.length >= 180) return;
+    const links = item.find('a');
+    if (links.length > 0 && links.text().replace(/\s+/g, ' ').trim() === text) return; // a bare link
+    features.add(text);
   };
 
   if (descriptionHtml) {
     const scoped = cheerio.load(descriptionHtml);
-    scoped('li').each((_idx: number, el: unknown) => addFeature(scoped(el as any).text()));
+    scoped('li').each((_idx: number, el: unknown) => addFrom(scoped, el));
   }
 
-  const selectors = ['main li', '.product-description li', '#description li'];
-  selectors.forEach(selector => {
-    $(selector).each((_idx: number, el: unknown) => addFeature($(el as any).text()));
-  });
-
   if (features.size === 0) {
-    $('li').each((_idx: number, el: unknown) => addFeature($(el as any).text()));
+    const selectors = ['[data-product-description] li', '.product-description li', '.product__description li', '#description li'];
+    $(selectors.join(', ')).each((_idx: number, el: unknown) => addFrom($, el));
   }
 
   return Array.from(features).slice(0, 10);
