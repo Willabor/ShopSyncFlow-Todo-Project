@@ -194,6 +194,13 @@ export default function ProductEditPage() {
         title: data.isUpdate ? "✅ Product Updated on Shopify" : "✅ Product Published to Shopify",
         description: data.message || (data.isUpdate ? "Product successfully updated on Shopify" : "Product successfully published to Shopify"),
       });
+      if (Array.isArray(data.warnings) && data.warnings.length > 0) {
+        toast({
+          title: "Published with warnings",
+          description: data.warnings.join("\n"),
+          variant: "destructive",
+        });
+      }
     },
     onError: (error: Error) => {
       toast({

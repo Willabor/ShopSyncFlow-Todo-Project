@@ -21,6 +21,7 @@ import { eq, and, inArray, sql, isNotNull } from "drizzle-orm";
 import * as fs from "fs";
 import * as path from "path";
 import { SIZE_ORDER } from "../../shared/size-utils";
+import { buildSeoInput } from "./shopify-publish-mapping";
 
 interface ShopifyProductInput {
   title: string;
@@ -388,7 +389,7 @@ export class ShopifyPublishService {
   async publishProduct(
     product: Product,
     publishAsActive: boolean = false
-  ): Promise<{ shopifyProductId: string; shopifyAdminUrl: string }> {
+  ): Promise<{ shopifyProductId: string; shopifyAdminUrl: string; warnings: string[] }> {
     try {
       // Check if product already published
       if (product.shopifyProductId) {
@@ -464,9 +465,15 @@ export class ShopifyPublishService {
         await this.syncCategoryToShopify(product, shopifyProductId);
       }
 
+      // SEO title/description via the GraphQL seo input (non-blocking, reported as warning)
+      const warnings: string[] = [];
+      const seoWarning = await this.syncSeoToShopify(product, shopifyProductId);
+      if (seoWarning) warnings.push(seoWarning);
+
       return {
         shopifyProductId,
         shopifyAdminUrl: `https://${this.storeUrl}/admin/products/${numericId}`,
+        warnings,
       };
     } catch (error) {
       if (error instanceof Error) {
@@ -482,7 +489,7 @@ export class ShopifyPublishService {
   async updateProduct(
     product: Product,
     publishAsActive: boolean = false
-  ): Promise<{ shopifyProductId: string; shopifyAdminUrl: string }> {
+  ): Promise<{ shopifyProductId: string; shopifyAdminUrl: string; warnings: string[] }> {
     try {
       // Validate product is already published
       if (!product.shopifyProductId) {
@@ -559,11 +566,17 @@ export class ShopifyPublishService {
         await this.syncCategoryToShopify(product, shopifyProductId);
       }
 
+      // SEO title/description via the GraphQL seo input (non-blocking, reported as warning)
+      const warnings: string[] = [];
+      const seoWarning = await this.syncSeoToShopify(product, shopifyProductId);
+      if (seoWarning) warnings.push(seoWarning);
+
       console.log(`Successfully updated Shopify product ${numericId}`);
 
       return {
         shopifyProductId,
         shopifyAdminUrl: `https://${this.storeUrl}/admin/products/${numericId}`,
+        warnings,
       };
     } catch (error) {
       if (error instanceof Error) {
@@ -1072,23 +1085,9 @@ export class ShopifyPublishService {
       }
     }
 
-    if (product.metaTitle) {
-      metafields.push({
-        namespace: "seo",
-        key: "title_tag",
-        value: product.metaTitle,
-        type: "single_line_text_field",
-      });
-    }
-
-    if (product.metaDescription) {
-      metafields.push({
-        namespace: "seo",
-        key: "description_tag",
-        value: product.metaDescription,
-        type: "multi_line_text_field",
-      });
-    }
+    // SEO title/description are NOT metafields here: they are set through the
+    // GraphQL `seo` input in syncSeoToShopify(). The old `seo.title_tag` /
+    // `seo.description_tag` metafields were a custom namespace with no SEO effect.
 
     if (product.focusKeyword) {
       metafields.push({
@@ -1109,6 +1108,52 @@ export class ShopifyPublishService {
     }
 
     return metafields.length > 0 ? metafields : undefined;
+  }
+
+  /**
+   * Set the product's search-engine title/description through the GraphQL
+   * `seo` input (Shopify stores these as global.title_tag / global.description_tag).
+   * Non-blocking like the category sync, but a failure is returned as a warning
+   * so the caller can surface it instead of reporting a clean publish.
+   */
+  private async syncSeoToShopify(
+    product: Product,
+    shopifyProductId: string
+  ): Promise<string | null> {
+    const seo = buildSeoInput(product);
+    if (!seo) return null;
+
+    const shopifyGid = shopifyProductId.startsWith("gid://")
+      ? shopifyProductId
+      : `gid://shopify/Product/${shopifyProductId}`;
+
+    const mutation = `
+      mutation productUpdate($input: ProductInput!) {
+        productUpdate(input: $input) {
+          product { id seo { title description } }
+          userErrors { field message }
+        }
+      }
+    `;
+
+    try {
+      const result = await this.makeGraphQLRequest<{
+        productUpdate: {
+          product: { id: string; seo: { title: string | null; description: string | null } } | null;
+          userErrors: Array<{ field: string[]; message: string }>;
+        };
+      }>(mutation, { input: { id: shopifyGid, seo } });
+
+      const errors = result.productUpdate?.userErrors ?? [];
+      if (errors.length > 0) {
+        console.warn(`[SeoSync] Shopify rejected SEO for product ${product.id}:`, errors);
+        return `SEO title/description not saved on Shopify: ${errors.map((e) => e.message).join("; ")}`;
+      }
+      return null;
+    } catch (error) {
+      console.warn(`[SeoSync] Failed to sync SEO for product ${product.id}:`, error);
+      return `SEO title/description not saved on Shopify: ${error instanceof Error ? error.message : String(error)}`;
+    }
   }
 
   /**
