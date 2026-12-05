@@ -112,3 +112,16 @@ describe('skuSearchQuery / findExactSku (#12)', () => {
     expect(findExactSku(nodes, 'AB12')).toEqual({ sku: ' ab12 ' });
   });
 });
+
+import { decideSeoWrite } from '../services/shopify-publish-mapping';
+describe('decideSeoWrite (decision B: Shopify wins, per field)', () => {
+  const local = { title: 'App title', description: 'App description' };
+  it('empty -> written, set -> kept, both, neither', () => {
+    expect(decideSeoWrite(local, { title: null, description: null })).toEqual(local);
+    expect(decideSeoWrite(local, { title: 'Live', description: '' })).toEqual({ description: 'App description' });
+    expect(decideSeoWrite(local, { title: '', description: 'Live' })).toEqual({ title: 'App title' });
+    expect(decideSeoWrite(local, { title: 'Live', description: 'Live' })).toBeNull();
+    expect(decideSeoWrite(null, { title: null, description: null })).toBeNull();
+    expect(decideSeoWrite({ title: 'App title' }, { title: null, description: null })).toEqual({ title: 'App title' });
+  });
+});

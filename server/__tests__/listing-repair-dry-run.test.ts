@@ -20,7 +20,13 @@ describe('listing repair dry run — planning only', () => {
 
   it('SEO: never plans to clear a value (blank local fields are skipped)', () => {
     expect(planSeoRepair({ metaTitle: '', metaDescription: null }, { seo: { title: 'Live', description: 'Live' } })).toBeNull();
-    expect(planSeoRepair({ metaTitle: 'New', metaDescription: '' }, { seo: { title: 'Old', description: 'Keep' } }))
+  });
+
+  it('SEO (decision B): a live value is never replaced; only empty fields are filled', () => {
+    expect(planSeoRepair({ metaTitle: 'New', metaDescription: '' }, { seo: { title: 'Old', description: 'Keep' } })).toBeNull();
+    expect(planSeoRepair({ metaTitle: 'New', metaDescription: 'New desc' }, { seo: { title: 'Hand-edited', description: null } }))
+      .toMatchObject({ wouldWrite: { seo: { description: 'New desc' } } });
+    expect(planSeoRepair({ metaTitle: 'New', metaDescription: 'New desc' }, { seo: { title: ' ', description: 'Live' } }))
       .toMatchObject({ wouldWrite: { seo: { title: 'New' } } });
   });
 
