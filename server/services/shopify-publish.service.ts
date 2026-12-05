@@ -765,13 +765,22 @@ export class ShopifyPublishService {
    */
   private async checkDuplicateBySKU(sku: string): Promise<{ id: string } | null> {
     const data = await this.makeGraphQLRequest<{
-      productVariants: { nodes: Array<{ sku: string | null; product: { id: string } }> };
+      productVariants: {
+        nodes: Array<{ sku: string | null; product: { id: string } }>;
+        pageInfo: { hasNextPage: boolean };
+      };
     }>(
-      `query DuplicateSku($q: String!) { productVariants(first: 10, query: $q) { nodes { sku product { id } } } }`,
+      `query DuplicateSku($q: String!) { productVariants(first: 50, query: $q) { nodes { sku product { id } } pageInfo { hasNextPage } } }`,
       { q: skuSearchQuery(sku) }
     );
     const hit = findExactSku(data.productVariants?.nodes ?? [], sku);
-    return hit ? { id: hit.product.id } : null;
+    if (hit) return { id: hit.product.id };
+    // More near matches than one page and none exact: the exact one could be on a
+    // later page, so we can't say "no duplicate" (fail closed, the caller stops).
+    if (data.productVariants?.pageInfo?.hasNextPage) {
+      throw new Error(`more than 50 near matches for this SKU, none exact on the first page`);
+    }
+    return null;
   }
 
   /**

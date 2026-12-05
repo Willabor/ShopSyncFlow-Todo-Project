@@ -28,7 +28,7 @@ process.env.SHOPIFY_ACCESS_TOKEN = 'test-token-not-real';
 type Call = { url: string; method: string; body: any };
 let calls: Call[];
 // What Shopify's SKU search returns, by searched SKU ('ERROR' = the search fails)
-let skuSearch: Record<string, Array<{ sku: string; product: { id: string } }> | 'ERROR'> = {};
+let skuSearch: Record<string, Array<{ sku: string; product: { id: string } }> | 'ERROR' | 'MANY'> = {};
 
 // liveOwner: the product's custom.listing_owner on Shopify (null = not set); 'ERROR' = the read fails;
 // 'DELETED' = the product no longer exists on Shopify
@@ -43,7 +43,11 @@ function installFetch(createdHandle: string, liveOwner: string | null = 'shopsyn
       const sku = /sku:"(.*)"/.exec(body.variables.q)?.[1] ?? '';
       const hits = skuSearch[sku] ?? [];
       if (hits === 'ERROR') return { ok: false, status: 503, json: async () => ({}), text: async () => 'Service Unavailable' };
-      return json({ data: { productVariants: { nodes: hits } } });
+      if (hits === 'MANY') {
+        const near = Array.from({ length: 50 }, (_, i) => ({ sku: `${sku}-${i}`, product: { id: `gid://shopify/Product/${500 + i}` } }));
+        return json({ data: { productVariants: { nodes: near, pageInfo: { hasNextPage: true } } } });
+      }
+      return json({ data: { productVariants: { nodes: hits, pageInfo: { hasNextPage: false } } } });
     }
     if (url.includes('/graphql.json') && String(body.query).includes('ListingOwner')) {
       if (liveOwner === 'ERROR') return json({ errors: [{ message: 'Throttled' }] });
@@ -273,6 +277,13 @@ describe('ShopifyPublishService', () => {
     installFetch('x');
     skuSearch = { '112620': 'ERROR' };
     await expect(service.publishProduct(baseProduct, false)).rejects.toThrow(/could not check Shopify for duplicate SKU "112620"/);
+    expect(created()).toBeUndefined();
+  });
+
+  it('#12: a full page of near matches with more pages and none exact is "could not check"', async () => {
+    installFetch('x');
+    skuSearch = { '112620': 'MANY' };
+    await expect(service.publishProduct(baseProduct, false)).rejects.toThrow(/could not check Shopify for duplicate SKU "112620" \(more than 50 near matches/);
     expect(created()).toBeUndefined();
   });
 });
