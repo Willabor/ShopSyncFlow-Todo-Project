@@ -91,7 +91,7 @@ export function buildMetaPrompt(
   const gender = req.googleCategory?.gender || req.gender;
   const keyword = req.targetKeyword || base;
   const lines = [
-    `You write SEO meta tags for a product page. We are an authorized retailer of this brand.`,
+    `You write SEO meta tags for a product page.`,
     ``,
     `Product data (the only facts you may use):`,
     `- Product title (correct spelling; base every meta title on it): "${base}"`,

@@ -53,8 +53,11 @@ function files(dir: string): string[] {
   return out;
 }
 
+/** Read with LF line ends (a Windows checkout with autocrlf has CRLF). */
+const readLf = (file: string) => readFileSync(file, "utf8").replace(/\r\n?/g, "\n");
+
 export function findSeoWrites(src: string): number[] {
-  const lines = stripComments(src).split("\n");
+  const lines = stripComments(src.replace(/\r\n?/g, "\n")).split("\n");
   const hits: number[] = [];
   lines.forEach((line, i) => { if (WRITE_PATTERNS.some((re) => re.test(line))) hits.push(i + 1); });
   return hits;
@@ -87,6 +90,8 @@ describe("SEO writes to Shopify only go through the gate", () => {
     expect(findSeoWrites(`metafields.push({ namespace: "seo", key: "focus_keyword", value: k })`)).toEqual([]);
     expect(findSeoWrites(`// seo: { title } in a comment\nconst x = 1;`)).toEqual([]);
     expect(findSeoWrites(`const q = "query { product { seo { title } } }";`)).toEqual([]);
+    // CRLF (Windows checkout) gives the same line numbers
+    expect(findSeoWrites(`const a = 1;\r\nconst b = { seo: x };\r\n`)).toEqual([2]);
   });
 
   it("no file outside the allowed list writes SEO", () => {
@@ -95,14 +100,14 @@ describe("SEO writes to Shopify only go through the gate", () => {
       for (const file of files(join(root, dir))) {
         const rel = relative(root, file).split("\\").join("/");
         if (rel in ALLOWED || rel === SERVICE) continue;
-        for (const line of findSeoWrites(readFileSync(file, "utf8"))) offenders.push(`${rel}:${line}`);
+        for (const line of findSeoWrites(readLf(file))) offenders.push(`${rel}:${line}`);
       }
     }
     expect(offenders).toEqual([]);
   });
 
   it("in the publish service, SEO appears only inside syncSeoToShopify, which calls the gate", () => {
-    const src = readFileSync(join(root, SERVICE), "utf8");
+    const src = readLf(join(root, SERVICE));
     const [from, to] = methodRange(src, "syncSeoToShopify");
     const outside = findSeoWrites(src).filter((l) => l < from || l > to);
     expect(outside).toEqual([]);
