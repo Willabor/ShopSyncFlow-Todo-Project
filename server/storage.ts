@@ -244,6 +244,8 @@ export interface IStorage {
     search?: string;
   }): Promise<number>;
   updateProduct(tenantId: string, id: string, updates: Partial<Product>): Promise<Product | undefined>;
+  // Atomically mark a product "publishing" unless a recent publish holds it (#11)
+  claimPublish(tenantId: string, id: string, staleBefore: Date): Promise<boolean>;
   deleteProduct(tenantId: string, id: string): Promise<void>;
 
   // Product methods with variants (batch query optimization) - MULTI-TENANT
@@ -2441,6 +2443,28 @@ export class DatabaseStorage implements IStorage {
       .where(and(eq(products.tenantId, tenantId), eq(products.id, id)))
       .returning();
     return product || undefined;
+  }
+
+  /**
+   * Atomically set publishStatus "publishing" (#11, race fix). One UPDATE with
+   * the condition in its WHERE, so of two requests arriving together only one
+   * gets the row back. Succeeds when the product is not "publishing", or its
+   * "publishing" is older than staleBefore (an interrupted publish).
+   */
+  async claimPublish(tenantId: string, id: string, staleBefore: Date): Promise<boolean> {
+    const claimed = await db
+      .update(products)
+      .set({ publishStatus: "publishing", publishError: null, updatedAt: new Date() })
+      .where(and(
+        eq(products.tenantId, tenantId),
+        eq(products.id, id),
+        or(
+          sql`${products.publishStatus} IS DISTINCT FROM 'publishing'`,
+          lt(products.updatedAt, staleBefore)
+        )
+      ))
+      .returning({ id: products.id });
+    return claimed.length > 0;
   }
 
   // MULTI-TENANT: Delete product with tenant isolation

@@ -5,7 +5,7 @@ import { shopifyPublishService } from "../services/shopify-publish.service.js";
 import { shopifyImportService } from "../services/shopify-import.service.js";
 import * as handleUtils from "../utils/handleGenerator.js";
 import { safeErrorMessage } from "../utils/safe-error.js";
-import { isPublishInProgress } from "@shared/publish-lock";
+import { PUBLISH_STALE_AFTER_MS } from "@shared/publish-lock";
 
 export function registerHandleRoutes(
   app: Express,
@@ -40,21 +40,18 @@ export function registerHandleRoutes(
         return res.status(404).json({ message: "Product not found" });
       }
 
-      // A publish of this product is running right now: don't start a second one (#11).
-      // An old "publishing" (server died mid-publish) is not blocking: it is retried.
-      if (isPublishInProgress(product)) {
-        return res.status(409).json({ message: "This product is already being published. Wait a moment and refresh." });
-      }
-
       // Check if already published - if so, UPDATE instead of CREATE
       // Note: If product has shopifyProductId (even if status is "failed"), we should UPDATE not CREATE
       const isUpdate = !!(product.shopifyProductId);
 
-      // Update status to "publishing" - MULTI-TENANT
-      await storage.updateProduct(tenantId, productId, {
-        publishStatus: "publishing",
-        publishError: null,
-      });
+      // Claim the product for this publish (#11). One conditional UPDATE: if a
+      // recent publish holds it, or a parallel request claimed it a moment ago,
+      // we get nothing back and answer 409. An old "publishing" (server died
+      // mid-publish) is claimable, so it can be retried.
+      const claimed = await storage.claimPublish(tenantId, productId, new Date(Date.now() - PUBLISH_STALE_AFTER_MS));
+      if (!claimed) {
+        return res.status(409).json({ message: "This product is already being published. Wait a moment and refresh." });
+      }
 
       try {
         let shopifyProductId: string;
