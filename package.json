@@ -175,5 +175,10 @@
   },
   "optionalDependencies": {
     "bufferutil": "^4.0.8"
+  },
+  "overrides": {
+    "vitest": {
+      "vite": "^7.3.8"
+    }
   }
 }
