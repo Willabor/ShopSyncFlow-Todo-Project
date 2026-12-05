@@ -5,7 +5,7 @@ const ok = (t: string, allowed: string[] = []) => checkSalesPoint(t, allowed);
 
 describe('sales-point rules (#22, approved plan steps 1-3)', () => {
   it('accepts the approved style', () => {
-    expect(ok('Comfortable Fit: Relaxed through the hip with stretch fabric that moves with you all day.')).toEqual({ ok: true, problems: [] });
+    expect(ok('Comfortable Fit: Relaxed through the hip with stretch fabric that moves with you all day.')).toEqual({ ok: true, problems: [], warnings: [] });
     expect(ok('Easy Styling: Pairs with sneakers or boots for a look that works day to night.').ok).toBe(true);
     expect(ok('Made in USA: Cut and sewn in Los Angeles with a XL-friendly roomy fit.').ok).toBe(true);
   });
@@ -59,5 +59,18 @@ describe('sales-point rules (#22, approved plan steps 1-3)', () => {
 describe('sales-point rules: size tokens are not emphasis', () => {
   it('XXX-Large and XXXXL are sizes', () => {
     expect(checkSalesPoint('Wide Size Range: Available in small through XXX-Large and XXXXL.').ok).toBe(true);
+  });
+});
+
+describe('description copy (warning only, not a failure)', () => {
+  const description = '<p>Built for everyday wear. The relaxed crew-neck tee has a soft hand feel for all day comfort.</p>';
+  it('warns when the benefit copies a description sentence word for word', () => {
+    const r = checkSalesPoint('Soft Comfort: The relaxed crew-neck tee has a soft hand feel for all day comfort.', [], description);
+    expect(r.ok).toBe(true);
+    expect(r.warnings).toEqual(['copies a description sentence word for word']);
+  });
+  it('a rewritten benefit is fine', () => {
+    const r = checkSalesPoint('Soft Comfort: A soft hand feel keeps this crew-neck easy to wear from morning to night.', [], description);
+    expect(r.warnings).toEqual([]);
   });
 });

@@ -44,14 +44,42 @@ const HEADER = /^((?:[A-Z][a-z]+|[A-Z]{2,4}|\d+[A-Za-z]*)(?:[ -](?:[A-Z][a-z]+|[
 export interface SalesPointCheck {
   ok: boolean;
   problems: string[];
+  /** Advice that does not fail the bullet (e.g. it copies a description sentence) */
+  warnings: string[];
+}
+
+/** Lower-case words only, so punctuation and spacing differences don't matter. */
+function normalizeWords(text: string): string {
+  return text.toLowerCase().replace(/<[^>]*>/g, " ").replace(/&[a-z]+;/g, " ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+/**
+ * Does the bullet's benefit text (after the header) copy a sentence of the
+ * description word for word? Google lists "don't repeat the description" as
+ * best practice, not a disapproval rule, so this is a warning only.
+ */
+export function copiesDescriptionSentence(bullet: string, description: string): boolean {
+  const body = normalizeWords(bullet.replace(/^[^:]{1,60}:\s*/, ""));
+  if (body.split(" ").length < 6) return false;
+  const sentences = description
+    .replace(/<[^>]*>/g, " ")
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map(normalizeWords)
+    .filter((x) => x.split(" ").length >= 6);
+  return sentences.some((sent) => sent.includes(body) || body.includes(sent));
 }
 
 /**
  * Check one sales point against the rules. `allowedWords` are extra words that
  * may appear in capitals, e.g. the brand ("DALCOW", "NIKE").
  */
-export function checkSalesPoint(text: string, allowedWords: readonly string[] = []): SalesPointCheck {
+export function checkSalesPoint(
+  text: string,
+  allowedWords: readonly string[] = [],
+  description?: string | null
+): SalesPointCheck {
   const problems: string[] = [];
+  const warnings: string[] = [];
   const t = text.trim();
   const len = salesPointLength(t);
   if (len > SALES_POINT_MAX_CHARS) problems.push(`too long (${len} > ${SALES_POINT_MAX_CHARS} characters)`);
@@ -72,5 +100,9 @@ export function checkSalesPoint(text: string, allowedWords: readonly string[] = 
   const care = t.match(CARE);
   if (care) problems.push(`care instruction: "${care[0]}"`);
 
-  return { ok: problems.length === 0, problems };
+  if (description && copiesDescriptionSentence(t, description)) {
+    warnings.push("copies a description sentence word for word");
+  }
+
+  return { ok: problems.length === 0, problems, warnings };
 }
