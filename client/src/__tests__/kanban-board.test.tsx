@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { KanbanBoard } from '@/pages/kanban-board';
 import { AuthProvider } from '@/hooks/use-auth';
@@ -205,6 +205,13 @@ describe('KanbanBoard', () => {
           json: () => Promise.resolve(mockStats),
         } as Response);
       }
+      if (urlString.includes('/api/vendors')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve([{ id: 'vendor-1', name: 'Test Vendor' }]),
+        } as Response);
+      }
       return Promise.resolve({
         ok: true,
         status: 200,
@@ -212,6 +219,11 @@ describe('KanbanBoard', () => {
       } as Response);
     });
   });
+
+  // The board renders a mobile single-column view and the full desktop board side by side
+  // (CSS hides one); jsdom ignores CSS, so scope assertions to the desktop board.
+  const desktopBoard = () =>
+    within(document.querySelector('.kanban-container') as HTMLElement);
 
   const renderKanbanBoard = (onTaskClick = vi.fn()) => {
     // Pre-populate the query cache with data
@@ -236,14 +248,14 @@ describe('KanbanBoard', () => {
     });
 
     // Check that all column headers are present by text content
-    expect(screen.getByText('NEW')).toBeInTheDocument();
-    expect(screen.getByText('TRIAGE')).toBeInTheDocument();
-    expect(screen.getByText('ASSIGNED')).toBeInTheDocument();
-    expect(screen.getByText('IN PROGRESS')).toBeInTheDocument();
-    expect(screen.getByText('READY FOR REVIEW')).toBeInTheDocument();
-    expect(screen.getByText('PUBLISHED')).toBeInTheDocument();
-    expect(screen.getByText('QA APPROVED')).toBeInTheDocument();
-    expect(screen.getByText('DONE')).toBeInTheDocument();
+    expect(desktopBoard().getByText('NEW')).toBeInTheDocument();
+    expect(desktopBoard().getByText('TRIAGE')).toBeInTheDocument();
+    expect(desktopBoard().getByText('ASSIGNED')).toBeInTheDocument();
+    expect(desktopBoard().getByText('IN PROGRESS')).toBeInTheDocument();
+    expect(desktopBoard().getByText('READY FOR REVIEW')).toBeInTheDocument();
+    expect(desktopBoard().getByText('PUBLISHED')).toBeInTheDocument();
+    expect(desktopBoard().getByText('QA APPROVED')).toBeInTheDocument();
+    expect(desktopBoard().getByText('DONE')).toBeInTheDocument();
   });
 
   it('should display correct task counts in each column', async () => {
@@ -254,18 +266,18 @@ describe('KanbanBoard', () => {
     });
 
     // Check a few badge counts
-    expect(screen.getByTestId('badge-new-count')).toHaveTextContent('1');
-    expect(screen.getByTestId('badge-in-progress-count')).toHaveTextContent('1');
-    expect(screen.getByTestId('badge-done-count')).toHaveTextContent('1');
+    expect(desktopBoard().getByTestId('badge-new-count')).toHaveTextContent('1');
+    expect(desktopBoard().getByTestId('badge-in-progress-count')).toHaveTextContent('1');
+    expect(desktopBoard().getByTestId('badge-done-count')).toHaveTextContent('1');
   });
 
   it('should render tasks in their respective columns', async () => {
     renderKanbanBoard();
 
     await waitFor(() => {
-      expect(screen.getByText('Task 1')).toBeInTheDocument();
-      expect(screen.getByText('Task 2')).toBeInTheDocument();
-      expect(screen.getByText('Task 3')).toBeInTheDocument();
+      expect(desktopBoard().getByText('Task 1')).toBeInTheDocument();
+      expect(desktopBoard().getByText('Task 2')).toBeInTheDocument();
+      expect(desktopBoard().getByText('Task 3')).toBeInTheDocument();
     });
   });
 
@@ -281,7 +293,7 @@ describe('KanbanBoard', () => {
     renderKanbanBoard(mockOnTaskClick);
 
     await waitFor(() => {
-      expect(screen.getByText('Task 1')).toBeInTheDocument();
+      expect(desktopBoard().getByText('Task 1')).toBeInTheDocument();
     });
 
     // Note: This test is simplified since we can't easily simulate
