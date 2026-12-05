@@ -9,6 +9,7 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { checkSalesPoint, fillerProblems, SALES_POINT_MAX_CHARS } from "@shared/sales-point-rules";
 import { findNewFacts } from "@shared/sales-point-rewrite";
+import { geminiModel } from "./ai/gemini-model.js";
 
 // ============================================================================
 // Types
@@ -99,7 +100,7 @@ function geminiComplete(): CompleteFn | null {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
   const genAI = new GoogleGenerativeAI(apiKey);
-  const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+  const model = genAI.getGenerativeModel({ model: geminiModel() });
   return async (prompt: string) => {
     const result = await model.generateContent(prompt);
     return result.response.text();

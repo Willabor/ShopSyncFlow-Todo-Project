@@ -594,8 +594,11 @@ function estimateCost(
 ): number {
   // Approximate pricing per 1K tokens (as of late 2024)
   const pricing: Record<string, { input: number; output: number }> = {
-    // Gemini
-    'gemini-2.5-flash': { input: 0.000075, output: 0.0003 },
+    // Gemini (https://ai.google.dev/gemini-api/docs/pricing, 2026-12-05;
+    // gemini-2.5-flash is shut down and billed as gemini-3.5-flash-lite)
+    'gemini-3.5-flash-lite': { input: 0.0003, output: 0.0025 },
+    'gemini-2.5-flash-lite': { input: 0.0001, output: 0.0004 },
+    'gemini-2.5-flash': { input: 0.0003, output: 0.0025 },
     'gemini-2.0-flash': { input: 0.000075, output: 0.0003 },
     'gemini-1.5-flash': { input: 0.000075, output: 0.0003 },
     'gemini-1.5-pro': { input: 0.00125, output: 0.005 },
