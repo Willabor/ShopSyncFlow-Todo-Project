@@ -21,7 +21,7 @@ import { useYoastAnalysis } from "@/hooks/useYoastAnalysis";
 import { KeywordResearchPanel } from "@/components/keyword-research-panel";
 import { GoogleCategoryModal, type GoogleCategory } from "@/components/google-category-modal";
 import { shopifyCategoryFieldsFrom } from "@/lib/category-fields";
-import { contentUpdateFrom } from "@/lib/duplicate-update";
+import { contentUpdateFrom, replacementUpdateFrom } from "@/lib/duplicate-update";
 import { VendorSelect } from "@/components/vendor-select";
 import { BrandWebsiteModal } from "@/components/brand-website-modal";
 import { EnrichedDataDisplay } from "@/components/enriched-data-display";
@@ -623,19 +623,14 @@ function ProductEditor({ product, originalProductId, manualSourceData }: { produ
         throw new Error("Missing product data");
       }
 
-      // Build update data, respecting image choice
-      const updateData = {
-        ...comparisonData.new,
-        aiGenerated: true,
-        aiGeneratedAt: new Date().toISOString(),
-      };
-
-      // If user chose to keep original images, don't overwrite with brand images
-      if (keepOriginalImages) {
-        // Remove images from update to preserve whatever the product currently has
-        // (uploaded media files in productMedia table + existing images column)
-        delete updateData.images;
-      }
+      // Only what the comparison dialog shows; keeps status, price, SKU and
+      // metadata (incl. image alt texts) of the existing product
+      const updateData = replacementUpdateFrom({
+        next: comparisonData.new,
+        current: comparisonData.current,
+        productId: originalProductId,
+        keepOriginalImages,
+      });
 
       // Update existing product via PATCH
       const response = await fetch(`/api/products/${originalProductId}`, {
