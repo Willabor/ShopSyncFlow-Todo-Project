@@ -20,6 +20,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useYoastAnalysis } from "@/hooks/useYoastAnalysis";
 import { KeywordResearchPanel } from "@/components/keyword-research-panel";
 import { GoogleCategoryModal, type GoogleCategory } from "@/components/google-category-modal";
+import { shopifyCategoryFieldsFrom } from "@/lib/category-fields";
 import { VendorSelect } from "@/components/vendor-select";
 import { BrandWebsiteModal } from "@/components/brand-website-modal";
 import { EnrichedDataDisplay } from "@/components/enriched-data-display";
@@ -484,6 +485,8 @@ function ProductEditor({ product, originalProductId, manualSourceData }: { produ
         name: googleCategory.name,
         path: googleCategory.path
       } : null,
+      // The product's real Shopify category (sent to Shopify on publish) — #7
+      ...shopifyCategoryFieldsFrom(googleCategory),
       generatedKeywords: generatedKeywords.length > 0 ? generatedKeywords : null,
     };
   };
