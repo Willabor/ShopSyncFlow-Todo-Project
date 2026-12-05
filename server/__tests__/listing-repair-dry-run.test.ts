@@ -5,13 +5,23 @@ import { planSeoRepair, planWeightRepair, assertQueryOnly } from '../scripts/lis
 describe('listing repair dry run — planning only', () => {
   it('SEO: plans a write when Shopify has no SEO title (the #1 symptom)', () => {
     const plan = planSeoRepair(
-      { metaTitle: 'Smoke Rise Men Unbroken Ss Tee - Premium Fit - Black', metaDescription: 'The Smoke Rise tee.' },
+      { metaTitle: 'Smoke Rise Men Unbroken SS Tee - Black', metaDescription: 'The Smoke Rise tee.' },
       { seo: { title: null, description: null }, seoMetafields: [{ key: 'title_tag' }, { key: 'description_tag' }] });
     expect(plan).toEqual({
-      wouldWrite: { seo: { title: 'Smoke Rise Men Unbroken Ss Tee - Premium Fit - Black', description: 'The Smoke Rise tee.' } },
+      wouldWrite: { seo: { title: 'Smoke Rise Men Unbroken SS Tee - Black', description: 'The Smoke Rise tee.' } },
+      skipped: [],
       current: { title: null, description: null },
       leftoverSeoMetafields: ['title_tag', 'description_tag'],
     });
+  });
+
+  it('SEO (gate): a value that fails the rules is reported as skipped, not planned', () => {
+    const plan = planSeoRepair(
+      { metaTitle: 'Smoke Rise Men Unbroken Ss Tee - Premium Fit - Black', metaDescription: 'The Smoke Rise tee.' },
+      { seo: { title: null, description: null } },
+      { productId: 'p1', title: 'Smoke Rise Men Unbroken SS Tee Black', vendor: 'Smoke Rise' });
+    expect(plan?.wouldWrite).toEqual({ seo: { description: 'The Smoke Rise tee.' } });
+    expect(plan?.skipped).toEqual([{ field: 'title', rules: "promo:'Premium'" }]);
   });
 
   it('SEO: nothing to do when Shopify already matches', () => {
