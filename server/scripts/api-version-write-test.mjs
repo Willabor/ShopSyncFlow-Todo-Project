@@ -9,7 +9,7 @@
  *   title  "ZZ TEST ShopSyncFlow API check - do not use"
  *   handle "zz-test-shopsyncflow-api-check", vendor "TEST", status DRAFT
  *   no sales-channel publication, no inventory tracking or stock, no collections,
- *   no metafields.
+ *   no metafields, no SKU (so no app such as NexusSync can match or create an item).
  *
  * Steps (the same calls the app makes):
  *   0. preflight: refuse if a product with the test handle already exists
@@ -52,7 +52,8 @@ export function createBody() {
       published: false,
       tags: "zz-test",
       body_html: "<p>Automated API version check. Do not use.</p>",
-      variants: [{ option1: "Default Title", price: "0.00", sku: "ZZ-TEST-API-CHECK", inventory_management: null }],
+      // No SKU: an unknown SKU must not reach NexusSync/QB as a new item
+      variants: [{ option1: "Default Title", price: "0.00", inventory_management: null }],
     },
   };
 }
@@ -80,7 +81,10 @@ export const READ_QUERY = `query ReadTest($id: ID!) {
 }`;
 
 export const PUBLICATIONS_QUERY = `query TestPublications($id: ID!) {
-  product(id: $id) { resourcePublicationsCount(onlyPublished: false) { count } }
+  product(id: $id) {
+    resourcePublicationsCount(onlyPublished: false) { count }
+    resourcePublications(first: 20, onlyPublished: false) { nodes { publication { name } } }
+  }
 }`;
 
 /** Field-by-field check of the read-back after the update. Returns failed checks. */
@@ -96,7 +100,7 @@ export function checkReadBack(p) {
   want("seo.description", p.seo?.description, UPDATE.seoDescription);
   want("descriptionHtml", p.descriptionHtml, UPDATE.descriptionHtml);
   want("variant count", p.variants?.nodes?.length, 1);
-  want("variant sku", p.variants?.nodes?.[0]?.sku, "ZZ-TEST-API-CHECK");
+  want("variant sku (empty)", p.variants?.nodes?.[0]?.sku || "", "");
   want("inventory tracked", p.variants?.nodes?.[0]?.inventoryItem?.tracked, false);
   want("collections", p.collections?.nodes?.length, 0);
   return fails;
@@ -170,7 +174,8 @@ async function live(version) {
     try {
       const pubs = await gql(PUBLICATIONS_QUERY, { id: gid });
       const n = pubs.json?.data?.product?.resourcePublicationsCount?.count;
-      report.checks.publications = n === 0 ? "ok (0)" : `published on ${n} channel(s)`;
+      const names = (pubs.json?.data?.product?.resourcePublications?.nodes ?? []).map((x) => x.publication?.name ?? "?");
+      report.checks.publications = n === 0 ? "ok (0)" : `on ${n} channel(s): ${names.join(", ") || "names not readable"}`;
     } catch (e) {
       report.checks.publications = `could not read: ${e.message}`;
     }

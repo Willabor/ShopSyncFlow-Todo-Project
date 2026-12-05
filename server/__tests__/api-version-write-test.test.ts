@@ -13,6 +13,7 @@ describe("#4 write-test script (never run in tests)", () => {
     expect(p.variants).toHaveLength(1);
     expect(p.variants[0].inventory_management).toBeNull();
     expect(p.variants[0]).not.toHaveProperty("inventory_quantity");
+    expect(p.variants[0]).not.toHaveProperty("sku");
     expect(p).not.toHaveProperty("metafields");
     expect(p).not.toHaveProperty("collections");
   });
@@ -32,7 +33,7 @@ describe("#4 write-test script (never run in tests)", () => {
     const good = {
       title: TEST_PRODUCT.title, handle: TEST_PRODUCT.handle, vendor: "TEST", status: "DRAFT",
       descriptionHtml: UPDATE.descriptionHtml, seo: { title: UPDATE.seoTitle, description: UPDATE.seoDescription },
-      variants: { nodes: [{ sku: "ZZ-TEST-API-CHECK", inventoryItem: { tracked: false } }] }, collections: { nodes: [] },
+      variants: { nodes: [{ sku: null, inventoryItem: { tracked: false } }] }, collections: { nodes: [] },
     };
     expect(checkReadBack(good)).toEqual([]);
     expect(checkReadBack({ ...good, seo: { title: "x", description: UPDATE.seoDescription } })).toEqual([`seo.title: expected "${UPDATE.seoTitle}", got "x"`]);
