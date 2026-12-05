@@ -8,7 +8,7 @@
 import fs from 'fs';
 import path from 'path';
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import { geminiModel } from './ai/gemini-model.js';
+import { geminiModel, openRouterGeminiModel } from './ai/gemini-model.js';
 
 // ============================================================================
 // Types
@@ -128,7 +128,7 @@ export async function analyzeSizeChartImage(
           'X-Title': 'ShopSyncFlow',
         },
         body: JSON.stringify({
-          model: 'google/gemini-2.5-flash',
+          model: openRouterGeminiModel(),
           max_tokens: 8192,
           messages: [{
             role: 'user',
