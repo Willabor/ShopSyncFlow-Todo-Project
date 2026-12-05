@@ -29,6 +29,9 @@ type Call = { url: string; method: string; body: any };
 let calls: Call[];
 // What Shopify's SKU search returns, by searched SKU ('ERROR' = the search fails)
 let skuSearch: Record<string, Array<{ sku: string; product: { id: string } }> | 'ERROR' | 'MANY'> = {};
+// The product's SEO as Shopify has it now (read before the SEO write; decision B)
+let liveSeo: { title: string | null; description: string | null } | null = { title: null, description: null };
+let liveSeoFails = false;
 
 // liveOwner: the product's custom.listing_owner on Shopify (null = not set); 'ERROR' = the read fails;
 // 'DELETED' = the product no longer exists on Shopify
@@ -53,6 +56,10 @@ function installFetch(createdHandle: string, liveOwner: string | null = 'shopsyn
       if (liveOwner === 'ERROR') return json({ errors: [{ message: 'Throttled' }] });
       if (liveOwner === 'DELETED') return json({ data: { product: null } });
       return json({ data: { product: { metafield: liveOwner === null ? null : { value: liveOwner } } } });
+    }
+    if (url.includes('/graphql.json') && body.query.includes('ProductSeo')) {
+      if (liveSeoFails) return { ok: false, status: 503, json: async () => ({}), text: async () => 'Service Unavailable' };
+      return json({ data: { product: liveSeo === null ? null : { seo: liveSeo } } });
     }
     if (url.includes('/graphql.json')) {
       return json({ data: { productUpdate: { product: { id: body.variables.input.id, seo: body.variables.input.seo ?? null, category: null }, userErrors: [] } } });
@@ -96,7 +103,44 @@ describe('ShopifyPublishService', () => {
     storageMock.updateProductVariant.mockResolvedValue({});
     ({ shopifyPublishService: service } = await import('../services/shopify-publish.service'));
   });
-  afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); dbRows.rows = []; skuSearch = {}; });
+  afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); dbRows.rows = []; skuSearch = {}; liveSeo = { title: null, description: null }; liveSeoFails = false; });
+
+  // Decision B: Shopify wins, per field
+  const seoWrites = () => calls.filter((c) => c.url.includes('/graphql.json') && c.body.variables?.input?.seo).map((c) => c.body.variables.input.seo);
+  const live = { ...baseProduct, shopifyProductId: 'gid://shopify/Product/111' };
+
+  it('B: both SEO fields empty on Shopify -> both written', async () => {
+    installFetch('x'); liveSeo = { title: null, description: '' };
+    const result = await service.updateProduct(live, true);
+    expect(seoWrites()).toEqual([{ title: 'Smoke Rise Men Unbroken Tee - Black', description: 'Shop the Smoke Rise tee.' }]);
+    expect(result.warnings ?? []).toEqual([]);
+  });
+
+  it('B: SEO title set on Shopify -> kept; empty description -> written', async () => {
+    installFetch('x'); liveSeo = { title: 'Hand-edited title', description: null };
+    await service.updateProduct(live, true);
+    expect(seoWrites()).toEqual([{ description: 'Shop the Smoke Rise tee.' }]);
+  });
+
+  it('B: SEO description set on Shopify -> kept; empty title -> written', async () => {
+    installFetch('x'); liveSeo = { title: '  ', description: 'Live description' };
+    await service.updateProduct(live, true);
+    expect(seoWrites()).toEqual([{ title: 'Smoke Rise Men Unbroken Tee - Black' }]);
+  });
+
+  it('B: both set on Shopify -> no SEO write at all', async () => {
+    installFetch('x'); liveSeo = { title: 'Live title', description: 'Live description' };
+    const result = await service.updateProduct(live, true);
+    expect(seoWrites()).toEqual([]);
+    expect(result.warnings ?? []).toEqual([]);
+  });
+
+  it('B: if the live SEO cannot be read, nothing is written and a warning is returned', async () => {
+    installFetch('x'); liveSeoFails = true;
+    const result = await service.updateProduct(live, true);
+    expect(seoWrites()).toEqual([]);
+    expect(result.warnings.join(' ')).toMatch(/could not read the current SEO/);
+  });
 
   it('#1: create sends SEO through the GraphQL seo input, not seo.* metafields', async () => {
     installFetch('smoke-rise-men-unbroken-tee-black');

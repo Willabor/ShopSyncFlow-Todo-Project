@@ -26,13 +26,17 @@ const BATCH = 50;
 
 const UNIT_TO_GQL = { lb: "POUNDS", oz: "OUNCES", g: "GRAMS", kg: "KILOGRAMS" };
 
-/** What the SEO repair would write for one product, or null if nothing. */
+/**
+ * What the SEO repair would write for one product, or null if nothing.
+ * Decision B (same rule as decideSeoWrite in the app): a field is written only
+ * when it is EMPTY on Shopify; a live value is never replaced.
+ */
 export function planSeoRepair(local, live) {
   const want = {};
   const title = (local.metaTitle || "").trim();
   const description = (local.metaDescription || "").trim();
-  if (title && (live?.seo?.title || "") !== title) want.title = title;
-  if (description && (live?.seo?.description || "") !== description) want.description = description;
+  if (title && !(live?.seo?.title || "").trim()) want.title = title;
+  if (description && !(live?.seo?.description || "").trim()) want.description = description;
   if (Object.keys(want).length === 0) return null;
   return {
     wouldWrite: { seo: want },
