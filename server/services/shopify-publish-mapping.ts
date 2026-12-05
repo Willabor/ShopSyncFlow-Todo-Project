@@ -107,3 +107,30 @@ export function newShopifyVariants<T extends { id: number | string }>(
   }
   return returned.filter((v) => !known.has(numericShopifyId(v.id) as string));
 }
+
+/** Value of `custom.listing_owner` that marks a product as ShopSyncFlow's listing. */
+export const APP_LISTING_OWNER = "shopsyncflow";
+
+export type ListingOwnerDecision =
+  | { allowed: true; stampOwner: boolean }
+  | { allowed: false; reason: string };
+
+/**
+ * May the app update an EXISTING Shopify product, given its live
+ * `custom.listing_owner` value (#6)? Each product has one listing-content
+ * owner (ShopSyncFlow, Monalisa, or a person's own listings).
+ *
+ * - owner is ShopSyncFlow → update, keep the marker
+ * - owner not set (back-catalog / imported products) → update, but do NOT
+ *   claim ownership by stamping the marker
+ * - any other owner → refuse; the caller must not write anything
+ */
+export function decideListingOwner(liveOwner: string | null | undefined): ListingOwnerDecision {
+  const owner = (liveOwner ?? "").trim();
+  if (!owner) return { allowed: true, stampOwner: false };
+  if (owner.toLowerCase() === APP_LISTING_OWNER) return { allowed: true, stampOwner: true };
+  return {
+    allowed: false,
+    reason: `Not updated: on Shopify this product's listing owner is "${owner}" (custom.listing_owner). ShopSyncFlow only updates products it owns or that have no owner set.`,
+  };
+}

@@ -14,14 +14,14 @@
  */
 
 import type { Product, ProductOption, ProductVariant } from "@shared/schema";
-import { items, itemLevels, ssfLocations } from "@shared/schema";
+import { items, itemLevels, ssfLocations, products } from "@shared/schema";
 import { storage } from "../storage";
 import { db } from "../db";
 import { eq, and, inArray, sql, isNotNull } from "drizzle-orm";
 import * as fs from "fs";
 import * as path from "path";
 import { SIZE_ORDER } from "../../shared/size-utils";
-import { buildSeoInput, buildVariantWeight, newShopifyVariants } from "./shopify-publish-mapping";
+import { buildSeoInput, buildVariantWeight, newShopifyVariants, decideListingOwner, APP_LISTING_OWNER } from "./shopify-publish-mapping";
 import { readImageAlts, altForImage } from "@shared/image-alts";
 
 interface ShopifyProductInput {
@@ -437,7 +437,7 @@ export class ShopifyPublishService {
         options: this.buildOptionsFromDatabase(options),
         variants: this.buildVariantsFromDatabase(variants, options),
         images: this.buildImages(product),
-        metafields: this.buildMetafields(product),
+        metafields: this.buildMetafields(product, { stampOwner: true }),
       };
 
       // Make API request to Shopify
@@ -520,6 +520,9 @@ export class ShopifyPublishService {
       // Extract numeric ID from GraphQL ID (e.g., gid://shopify/Product/123 → 123)
       const numericId = product.shopifyProductId.split("/").pop() || product.shopifyProductId;
 
+      // Owner check BEFORE any write (#6). Fail-closed: if the owner can't be read, nothing is written.
+      const owner = await this.checkListingOwner(product.shopifyProductId);
+
       // Fetch product variants and options from database
       const variants = await storage.getProductVariants(product.id);
       const options = await storage.getProductOptions(product.id);
@@ -539,7 +542,7 @@ export class ShopifyPublishService {
         options: this.buildOptionsFromDatabase(options),
         variants: this.buildVariantsFromDatabase(variants, options),
         images: this.buildImages(product),
-        metafields: this.buildMetafields(product),
+        metafields: this.buildMetafields(product, { stampOwner: owner.stampOwner }),
       };
 
       console.log(`Updating Shopify product ${numericId} with:`, {
@@ -634,6 +637,13 @@ export class ShopifyPublishService {
           "Variant has no Shopify ID. Product must be published to Shopify first."
         );
       }
+
+      // Owner check before writing to a live product (#6)
+      const [product] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
+      if (!product?.shopifyProductId) {
+        throw new Error("Product has no Shopify ID. Publish the product first.");
+      }
+      await this.checkListingOwner(product.shopifyProductId);
 
       // Extract numeric ID from GraphQL ID if needed
       const numericVariantId = variant.shopifyVariantId.includes("/")
@@ -1033,19 +1043,24 @@ export class ShopifyPublishService {
   /**
    * Build metafields array for Shopify (SEO data + style number + bullet points)
    */
-  private buildMetafields(product: Product): ShopifyProductInput["metafields"] {
+  private buildMetafields(product: Product, opts: { stampOwner: boolean }): ShopifyProductInput["metafields"] {
     const metafields: ShopifyProductInput["metafields"] = [];
 
     // Listing ownership marker (amendment #2 of the auto-listing plan):
     // ShopSyncFlow and the Monalisa agent coexist on the same store; each
     // product has exactly ONE listing-content owner, declared as data.
     // Monalisa's update path is fail-closed on this value.
-    metafields.push({
-      namespace: "custom",
-      key: "listing_owner",
-      value: "shopsyncflow",
-      type: "single_line_text_field",
-    });
+    // Stamped on products the app creates, and kept on products it already
+    // owns. Never stamped on an update of an unmarked product (#6): updating a
+    // back-catalog product must not claim it. Omitted = unchanged on Shopify.
+    if (opts.stampOwner) {
+      metafields.push({
+        namespace: "custom",
+        key: "listing_owner",
+        value: APP_LISTING_OWNER,
+        type: "single_line_text_field",
+      });
+    }
 
     // Style number (custom metafield)
     if (product.styleNumber) {
@@ -1095,6 +1110,37 @@ export class ShopifyPublishService {
     }
 
     return metafields.length > 0 ? metafields : undefined;
+  }
+
+  /**
+   * Read the live `custom.listing_owner` of an existing Shopify product and
+   * decide whether the app may update it (#6). Throws (so nothing is written)
+   * when another owner holds the product or when the owner cannot be read.
+   */
+  private async checkListingOwner(shopifyProductId: string): Promise<{ stampOwner: boolean }> {
+    const gid = shopifyProductId.startsWith("gid://")
+      ? shopifyProductId
+      : `gid://shopify/Product/${shopifyProductId}`;
+    let liveOwner: string | null;
+    try {
+      const data = await this.makeGraphQLRequest<{
+        product: { metafield: { value: string } | null } | null;
+      }>(
+        `query ListingOwner($id: ID!) { product(id: $id) { metafield(namespace: "custom", key: "listing_owner") { value } } }`,
+        { id: gid }
+      );
+      // Product deleted on Shopify: there is no owner to protect. Let the update
+      // run into its 404, so the route's existing "re-create" fallback still works.
+      if (!data.product) return { stampOwner: false };
+      liveOwner = data.product.metafield?.value ?? null;
+    } catch (error) {
+      throw new Error(
+        `Not updated: could not read the listing owner on Shopify (${error instanceof Error ? error.message : String(error)}). Nothing was changed; try again.`
+      );
+    }
+    const decision = decideListingOwner(liveOwner);
+    if (!decision.allowed) throw new Error(decision.reason);
+    return { stampOwner: decision.stampOwner };
   }
 
   /**

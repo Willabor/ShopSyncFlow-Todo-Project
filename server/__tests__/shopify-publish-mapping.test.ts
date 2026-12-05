@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildSeoInput, toShopifyWeightUnit, buildVariantWeight, newShopifyVariants, numericShopifyId } from '../services/shopify-publish-mapping';
+import { buildSeoInput, toShopifyWeightUnit, buildVariantWeight, newShopifyVariants, numericShopifyId, decideListingOwner } from '../services/shopify-publish-mapping';
 
 describe('buildSeoInput (#1: SEO via the GraphQL seo input)', () => {
   it('maps metaTitle/metaDescription to seo.title/seo.description', () => {
@@ -81,5 +81,21 @@ describe('numericShopifyId', () => {
     expect(numericShopifyId('42')).toBe('42');
     expect(numericShopifyId(null)).toBeNull();
     expect(numericShopifyId('')).toBeNull();
+  });
+});
+
+describe('decideListingOwner (#6)', () => {
+  it('our own product: update and keep the marker', () => {
+    expect(decideListingOwner('shopsyncflow')).toEqual({ allowed: true, stampOwner: true });
+    expect(decideListingOwner(' ShopSyncFlow ')).toEqual({ allowed: true, stampOwner: true });
+  });
+  it('unmarked product: update, but do not claim it', () => {
+    expect(decideListingOwner(null)).toEqual({ allowed: true, stampOwner: false });
+    expect(decideListingOwner('  ')).toEqual({ allowed: true, stampOwner: false });
+  });
+  it('another owner: refused', () => {
+    const d = decideListingOwner('monalisa');
+    expect(d.allowed).toBe(false);
+    if (!d.allowed) expect(d.reason).toContain('"monalisa"');
   });
 });

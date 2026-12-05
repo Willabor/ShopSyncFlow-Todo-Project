@@ -28,19 +28,29 @@ process.env.SHOPIFY_ACCESS_TOKEN = 'test-token-not-real';
 type Call = { url: string; method: string; body: any };
 let calls: Call[];
 
-function installFetch(createdHandle: string) {
+// liveOwner: the product's custom.listing_owner on Shopify (null = not set); 'ERROR' = the read fails;
+// 'DELETED' = the product no longer exists on Shopify
+function installFetch(createdHandle: string, liveOwner: string | null = 'shopsyncflow') {
   calls = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
     const method = (init.method || 'GET').toUpperCase();
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ url, method, body });
     const json = (data: unknown) => ({ ok: true, status: 200, json: async () => data, text: async () => JSON.stringify(data) });
+    if (url.includes('/graphql.json') && String(body.query).includes('ListingOwner')) {
+      if (liveOwner === 'ERROR') return json({ errors: [{ message: 'Throttled' }] });
+      if (liveOwner === 'DELETED') return json({ data: { product: null } });
+      return json({ data: { product: { metafield: liveOwner === null ? null : { value: liveOwner } } } });
+    }
     if (url.includes('/graphql.json')) {
       return json({ data: { productUpdate: { product: { id: body.variables.input.id, seo: body.variables.input.seo ?? null, category: null }, userErrors: [] } } });
     }
     if (method === 'GET' && url.includes('/products.json')) return json({ products: [] });
     if (method === 'PUT' && /\/variants\/\d+\.json/.test(url)) {
       return json({ variant: { id: 1, sku: body.variant.sku, inventory_item_id: 501 } });
+    }
+    if (liveOwner === 'DELETED' && method === 'PUT' && /\/products\/\d+\.json/.test(url)) {
+      return { ok: false, status: 404, json: async () => ({ errors: 'Not Found' }), text: async () => '{"errors":"Not Found"}' };
     }
     if ((method === 'POST' || method === 'PUT') && /\/products(\/\d+)?\.json/.test(url)) {
       return json({ product: {
@@ -83,7 +93,7 @@ describe('ShopifyPublishService', () => {
     const nsKeys = (create.body.product.metafields || []).map((m: any) => `${m.namespace}.${m.key}`);
     expect(nsKeys).not.toContain('seo.title_tag');
     expect(nsKeys).not.toContain('seo.description_tag');
-    const gql = calls.filter((c) => c.url.includes('/graphql.json')).map((c) => c.body.variables.input);
+    const gql = calls.filter((c) => c.url.includes('/graphql.json') && c.body.variables.input).map((c) => c.body.variables.input);
     expect(gql).toContainEqual({ id: 'gid://shopify/Product/111', seo: { title: 'Smoke Rise Men Unbroken Tee - Black', description: 'Shop the Smoke Rise tee.' } });
     expect(result.warnings).toEqual([]);
   });
@@ -164,7 +174,7 @@ describe('ShopifyPublishService', () => {
     installFetch('whatever');
     storageMock.getProductVariants.mockResolvedValue([{ ...variants[0], shopifyVariantId: 'gid://shopify/ProductVariant/1' }]);
     // The product has a tenant and QB has stock for this SKU, so the old code pushed it
-    dbRows.rows = [{ ...baseProduct, tenantId: 't1' }];
+    dbRows.rows = [{ ...baseProduct, tenantId: 't1', shopifyProductId: 'gid://shopify/Product/111' }];
     vi.spyOn(service, 'getPerLocationInventory').mockResolvedValue({ '112620': { 'gid://shopify/Location/9': 7 } });
     vi.spyOn(service, 'getTenantShopifyLocations').mockResolvedValue(['gid://shopify/Location/9']);
     const setQty = vi.spyOn(service, 'setPerLocationInventory').mockResolvedValue(undefined);
@@ -173,6 +183,56 @@ describe('ShopifyPublishService', () => {
     expect(result.success).toBe(true);
     expect(setQty).not.toHaveBeenCalled();
     expect(activate).not.toHaveBeenCalled();
-    expect(calls.some((c) => c.url.includes('/graphql.json'))).toBe(false);
+    expect(calls.some((c) => c.url.includes('/graphql.json') && !String(c.body.query).includes('ListingOwner'))).toBe(false);
+  });
+
+  const live = { ...baseProduct, tenantId: 't1', shopifyProductId: 'gid://shopify/Product/111' };
+  const ownerKeys = (c: Call | undefined) => (c?.body.product.metafields || []).filter((m: any) => m.key === 'listing_owner').map((m: any) => m.value);
+  const productPut = () => calls.find((c) => c.method === 'PUT' && /\/products\/111\.json/.test(c.url));
+
+  it('#6: create stamps listing_owner=shopsyncflow', async () => {
+    installFetch('smoke-rise-men-unbroken-tee-black');
+    await service.publishProduct(baseProduct, false);
+    expect(ownerKeys(calls.find((c) => c.method === 'POST' && c.url.includes('/products.json')))).toEqual(['shopsyncflow']);
+  });
+
+  it('#6: update of a product owned by someone else is refused and writes nothing', async () => {
+    installFetch('x', 'monalisa');
+    await expect(service.updateProduct(live, true)).rejects.toThrow(/listing owner is "monalisa"/);
+    expect(calls.filter((c) => c.method !== 'GET' && !String(c.body?.query ?? '').includes('ListingOwner'))).toEqual([]);
+  });
+
+  it('#6: update of an unmarked (back-catalog) product goes ahead but does not claim it', async () => {
+    installFetch('x', null);
+    await service.updateProduct(live, true);
+    expect(productPut()).toBeDefined();
+    expect(ownerKeys(productPut())).toEqual([]);
+  });
+
+  it('#6: update of our own product keeps the marker', async () => {
+    installFetch('x', 'shopsyncflow');
+    await service.updateProduct(live, true);
+    expect(ownerKeys(productPut())).toEqual(['shopsyncflow']);
+  });
+
+  it('#6: if the owner cannot be read, nothing is written (fail-closed)', async () => {
+    installFetch('x', 'ERROR');
+    await expect(service.updateProduct(live, true)).rejects.toThrow(/could not read the listing owner/);
+    expect(productPut()).toBeUndefined();
+  });
+
+  it('#6: variant sync on a product owned by someone else is refused', async () => {
+    installFetch('x', 'monalisa');
+    storageMock.getProductVariants.mockResolvedValue([{ ...variants[0], shopifyVariantId: 'gid://shopify/ProductVariant/1' }]);
+    dbRows.rows = [live];
+    const result = await service.syncVariantToShopify('p1', 'v1');
+    expect(result).toMatchObject({ success: false, message: expect.stringMatching(/listing owner is "monalisa"/) });
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+  });
+
+  it('#6: a product deleted on Shopify still fails with 404, so the route can re-create it', async () => {
+    installFetch('x', 'DELETED');
+    await expect(service.updateProduct(live, true)).rejects.toThrow(/404|Not Found/);
+    expect(productPut()).toBeDefined();
   });
 });
