@@ -362,20 +362,24 @@ Extract as:
 }
 
 /**
- * Normalize measurement values to fix common OCR errors
+ * Tidy a measurement value WITHOUT changing what it says (#15).
+ *
+ * This used to rewrite ⅝ and ⅜ (and "%") to ½ as "OCR errors", and every ".5"
+ * to ½, so a real 15⅝ became 15½ and 12.50 became 12½0. Vision models read
+ * these charts directly; ⅝ and ⅜ are real sizes. Now: every fraction is kept,
+ * and only a value that is exactly "<whole>.5" is written as "<whole>½" (same
+ * number). Anything we cannot trust (e.g. "%") is left as-is and reported by
+ * suspiciousMeasurementValue so a person checks it against the image.
  */
-function normalizeMeasurementValue(value: string): string {
-  return value
-    // Common OCR errors for ½ (half)
-    .replace(/%/g, '½')        // % often confused with ½
-    .replace(/⅝/g, '½')        // ⅝ confused with ½
-    .replace(/⅜/g, '½')        // ⅜ confused with ½
-    // Keep valid fractions as-is
-    .replace(/¼/g, '¼')        // Quarter
-    .replace(/¾/g, '¾')        // Three quarters
-    // Handle decimal alternatives
-    .replace(/\.5/g, '½')      // Convert .5 to ½ for consistency
-    .trim();
+export function normalizeMeasurementValue(value: unknown): string {
+  const text = String(value ?? "").trim();
+  const half = text.match(/^(\d+)\.50*$/);
+  return half ? `${half[1]}½` : text;
+}
+
+/** A value that is not a plain number/fraction/range, e.g. "44%". */
+export function suspiciousMeasurementValue(value: string): boolean {
+  return /%/.test(value);
 }
 
 /**
@@ -414,8 +418,13 @@ function parseAIResponse(text: string): AIExtractedData | null {
 
     // Normalize measurement values to fix common OCR errors
     const normalizedMeasurements: Record<string, string[]> = {};
+    const warnings: string[] = Array.isArray(data.warnings) ? [...data.warnings] : [];
     for (const [measurementType, values] of Object.entries(data.measurements)) {
-      normalizedMeasurements[measurementType] = (values as string[]).map(normalizeMeasurementValue);
+      normalizedMeasurements[measurementType] = (values as unknown[]).map(normalizeMeasurementValue);
+      const odd = normalizedMeasurements[measurementType].filter(suspiciousMeasurementValue);
+      if (odd.length) {
+        warnings.push(`${measurementType}: check ${odd.map((v) => `"${v}"`).join(", ")} against the chart image (kept as read)`);
+      }
     }
 
     return {
@@ -424,7 +433,7 @@ function parseAIResponse(text: string): AIExtractedData | null {
       unit: data.unit || 'inches',
       fitGuidance: data.fitGuidance,
       confidence: data.confidence,
-      warnings: data.warnings || []
+      warnings
     };
 
   } catch (error: any) {
