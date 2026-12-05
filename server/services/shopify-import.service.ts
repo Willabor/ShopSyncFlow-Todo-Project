@@ -17,6 +17,7 @@
 
 import type { Product } from "@shared/schema";
 import { syncDebugService } from "./sync-debug.service";
+import { SHOPIFY_API_VERSION } from "../shopify-api-version";
 
 /**
  * Normalize Shopify weight unit to our short format
@@ -239,7 +240,7 @@ function convertShopifyRuleSet(ruleSet: {
 export class ShopifyImportService {
   private storeUrl: string;
   private accessToken: string;
-  private apiVersion: string = "2024-01";
+  private apiVersion: string = SHOPIFY_API_VERSION;
   // MULTI-TENANT: Store current tenant context for use in private methods
   private currentTenantId: string | null = null;
 

@@ -1,5 +1,5 @@
-import { shopifyApi, ApiVersion, LogSeverity } from "@shopify/shopify-api";
 import { createAdminApiClient } from "@shopify/admin-api-client";
+import { SHOPIFY_API_VERSION } from "./shopify-api-version";
 import { storage } from "./storage";
 import type { Product, ShopifyStore } from "@shared/schema";
 
@@ -51,7 +51,7 @@ export class ShopifyService {
   private getAdminClient(store: ShopifyStore) {
     return createAdminApiClient({
       storeDomain: store.shopDomain,
-      apiVersion: ApiVersion.January25,
+      apiVersion: SHOPIFY_API_VERSION,
       accessToken: store.accessToken,
     });
   }
@@ -437,15 +437,15 @@ export class ShopifyService {
       // Update product handle using GraphQL mutation
       console.log("\n🚀 Sending GraphQL mutation to Shopify...");
       console.log("GraphQL Variables:", JSON.stringify({
-        input: {
+        product: {
           id: shopifyGid,
           handle: newHandle,
         },
       }, null, 2));
 
       const response = await client.request(`
-        mutation productUpdate($input: ProductInput!) {
-          productUpdate(input: $input) {
+        mutation productUpdate($product: ProductUpdateInput!) {
+          productUpdate(product: $product) {
             product {
               id
               handle
@@ -458,7 +458,7 @@ export class ShopifyService {
         }
       `, {
         variables: {
-          input: {
+          product: {
             id: shopifyGid,
             handle: newHandle,
           },
@@ -629,8 +629,8 @@ export class ShopifyService {
 
       // Update product category using GraphQL mutation
       const response = await client.request(`
-        mutation productUpdate($input: ProductInput!) {
-          productUpdate(input: $input) {
+        mutation productUpdate($product: ProductUpdateInput!) {
+          productUpdate(product: $product) {
             product {
               id
               category {
@@ -645,7 +645,7 @@ export class ShopifyService {
         }
       `, {
         variables: {
-          input: {
+          product: {
             id: shopifyGid,
             category: categoryGid
           },

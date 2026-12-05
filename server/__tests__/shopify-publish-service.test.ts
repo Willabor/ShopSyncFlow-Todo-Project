@@ -55,7 +55,7 @@ function installFetch(createdHandle: string, liveOwner: string | null = 'shopsyn
       return json({ data: { product: { metafield: liveOwner === null ? null : { value: liveOwner } } } });
     }
     if (url.includes('/graphql.json')) {
-      return json({ data: { productUpdate: { product: { id: body.variables.input.id, seo: body.variables.input.seo ?? null, category: null }, userErrors: [] } } });
+      return json({ data: { productUpdate: { product: { id: body.variables.product.id, seo: body.variables.product.seo ?? null, category: null }, userErrors: [] } } });
     }
     if (method === 'GET' && url.includes('/products.json')) return json({ products: [] });
     if (method === 'PUT' && /\/variants\/\d+\.json/.test(url)) {
@@ -105,7 +105,7 @@ describe('ShopifyPublishService', () => {
     const nsKeys = (create.body.product.metafields || []).map((m: any) => `${m.namespace}.${m.key}`);
     expect(nsKeys).not.toContain('seo.title_tag');
     expect(nsKeys).not.toContain('seo.description_tag');
-    const gql = calls.filter((c) => c.url.includes('/graphql.json') && c.body.variables.input).map((c) => c.body.variables.input);
+    const gql = calls.filter((c) => c.url.includes('/graphql.json') && c.body.variables.product).map((c) => c.body.variables.product);
     expect(gql).toContainEqual({ id: 'gid://shopify/Product/111', seo: { title: 'Smoke Rise Men Unbroken Tee - Black', description: 'Shop the Smoke Rise tee.' } });
     expect(result.warnings).toEqual([]);
   });
@@ -285,5 +285,18 @@ describe('ShopifyPublishService', () => {
     skuSearch = { '112620': 'MANY' };
     await expect(service.publishProduct(baseProduct, false)).rejects.toThrow(/could not check Shopify for duplicate SKU "112620" \(more than 50 near matches/);
     expect(created()).toBeUndefined();
+  });
+
+  it('#4: every Shopify call uses the pinned API version; productUpdate uses the product: argument', async () => {
+    installFetch('smoke-rise-men-unbroken-tee-black');
+    await service.publishProduct({ ...baseProduct, tenantId: 't1', shopifyCategoryId: 'aa-1-13' }, false);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) expect(c.url).toContain('/admin/api/2026-01/');
+    const updates = calls.filter((c) => String(c.body?.query ?? '').includes('productUpdate'));
+    expect(updates.length).toBe(2); // category + SEO
+    for (const u of updates) {
+      expect(u.body.query).toContain('productUpdate(product: $product)');
+      expect(u.body.variables).not.toHaveProperty('input');
+    }
   });
 });

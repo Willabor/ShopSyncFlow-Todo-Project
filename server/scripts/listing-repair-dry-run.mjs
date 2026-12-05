@@ -19,7 +19,10 @@
 import { pathToFileURL } from "node:url";
 
 const DEFAULT_TENANT = "00000000-0000-0000-0000-000000000001";
-const API_VERSION = "2024-01"; // same as the app; Shopify serves the oldest supported version
+// Same rule as server/shopify-api-version.ts (the app's pin): env SHOPIFY_API_VERSION, else 2026-01.
+const API_VERSION = /^\d{4}-(01|04|07|10)$/.test(process.env.SHOPIFY_API_VERSION?.trim() ?? "")
+  ? process.env.SHOPIFY_API_VERSION.trim()
+  : "2026-01";
 const BATCH = 50;
 
 // ---------- pure helpers (unit-tested) ----------

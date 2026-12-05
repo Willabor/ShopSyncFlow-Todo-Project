@@ -23,6 +23,7 @@ import * as path from "path";
 import { SIZE_ORDER } from "../../shared/size-utils";
 import { buildSeoInput, buildVariantWeight, newShopifyVariants, decideListingOwner, APP_LISTING_OWNER, skuSearchQuery, findExactSku } from "./shopify-publish-mapping";
 import { readImageAlts, altForImage } from "@shared/image-alts";
+import { SHOPIFY_API_VERSION } from "../shopify-api-version";
 
 interface ShopifyProductInput {
   title: string;
@@ -103,7 +104,7 @@ interface ShopifyError {
 export class ShopifyPublishService {
   private storeUrl: string;
   private accessToken: string;
-  private apiVersion: string = "2024-01";
+  private apiVersion: string = SHOPIFY_API_VERSION;
 
   constructor() {
     this.storeUrl = process.env.SHOPIFY_STORE_URL || "";
@@ -1171,8 +1172,8 @@ export class ShopifyPublishService {
       : `gid://shopify/Product/${shopifyProductId}`;
 
     const mutation = `
-      mutation productUpdate($input: ProductInput!) {
-        productUpdate(input: $input) {
+      mutation productUpdate($product: ProductUpdateInput!) {
+        productUpdate(product: $product) {
           product { id seo { title description } }
           userErrors { field message }
         }
@@ -1185,7 +1186,7 @@ export class ShopifyPublishService {
           product: { id: string; seo: { title: string | null; description: string | null } } | null;
           userErrors: Array<{ field: string[]; message: string }>;
         };
-      }>(mutation, { input: { id: shopifyGid, seo } });
+      }>(mutation, { product: { id: shopifyGid, seo } });
 
       const errors = result.productUpdate?.userErrors ?? [];
       if (errors.length > 0) {
@@ -1232,8 +1233,8 @@ export class ShopifyPublishService {
 
       // GraphQL mutation to update product category
       const mutation = `
-        mutation productUpdate($input: ProductInput!) {
-          productUpdate(input: $input) {
+        mutation productUpdate($product: ProductUpdateInput!) {
+          productUpdate(product: $product) {
             product {
               id
               category {
@@ -1249,7 +1250,7 @@ export class ShopifyPublishService {
       `;
 
       const variables = {
-        input: {
+        product: {
           id: shopifyGid,
           category: categoryGid,
         },
