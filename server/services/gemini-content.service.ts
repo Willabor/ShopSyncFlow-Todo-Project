@@ -299,7 +299,7 @@ HOW TO REACH 55-60 CHARACTERS:
   * Add adjectives: "Relaxed", "Premium", "Classic", "Modern", "Stylish"
   * Add fit descriptors: "Slim Fit", "Baggy Fit", "Athletic Fit", "Regular Fit"
   * Combine features: "Relaxed Baggy Fit", "High-Rise Skinny Fit", "Cropped Wide Leg"
-  * Add material: "Cotton Blend", "Denim Stretch", "Fleece Lined"
+  * Add material ONLY if it is in the product data (never guess): e.g. "Cotton Blend", "Denim Stretch", "Fleece Lined"
 
 WRONG EXAMPLES (DO NOT DO THIS):
 ❌ "${params.brand} ${genderFormatted} Hoodie - Boxy Fit - ${colorFormatted}" (Missing product name)
@@ -366,6 +366,46 @@ Return ONLY the 5 titles, one per line, numbered 1-5. No explanations, no charac
 /**
  * Generate 3 product description variations in different tones
  */
+/**
+ * #14: the Material section of the description template, built only from held
+ * facts. Fabric and care lines appear only when we have a source (brand site,
+ * vendor data, the product record). Before, a product with no source got
+ * "Made from 100% polyester..." and "Machine wash cold..." as examples, and the
+ * model copied them as facts. With nothing held, the section is left out.
+ */
+export function buildMaterialSection(params: Pick<GenerateDescriptionParams,
+  'enrichedData' | 'material' | 'careInstructions' | 'styleNumber' | 'color' | 'fitType'>): string {
+  const fabric = params.enrichedData?.materialComposition?.trim() || params.material?.trim();
+  const care = params.enrichedData?.careInstructions?.trim() || params.careInstructions?.trim();
+  const items = [
+    fabric ? `  <li><strong>Fabric:</strong> [Material composition - 10-15 words. Use: "${fabric}". Do not add any fiber or percentage that is not in it.]</li>` : '',
+    care ? `  <li><strong>Care Instructions:</strong> [Care info - 10-15 words. Use: "${care}". Do not add any care step that is not in it.]</li>` : '',
+    params.styleNumber ? `  <li><strong>Style Number:</strong> ${params.styleNumber}</li>` : '',
+    params.color ? `  <li><strong>Color:</strong> ${params.color}</li>` : '',
+    params.fitType ? `  <li><strong>Fit Type:</strong> ${params.fitType}</li>` : '',
+  ].filter(Boolean);
+  if (items.length === 0) return '';
+  return `<h2>${fabric || care ? 'Material' : 'Product Details'}</h2>\n<ul>\n${items.join('\n')}\n</ul>\n`;
+}
+
+/**
+ * #14: what the prompt says when no size chart was found. It used to call the
+ * product "an Accessories product", which the model then wrote into apparel
+ * listings. Now it only says there is no chart.
+ */
+export function sizeFitInstruction(sizeData: GenerateDescriptionParams['sizeData']): string {
+  if (!sizeData) {
+    return `Size & Fit Section: SKIP - No size chart is available for this product.
+- DO NOT include a Size & Fit section in the description.
+- Do not call the product an accessory unless the product data says it is one.
+- Focus on Key Features and Product Details instead.`;
+  }
+  return `Size & Fit (MANDATORY for Apparel):
+- Include fit type (Baggy, Slim, Regular, Oversized, etc.) only if the product data gives it
+- Mention material composition and care instructions ONLY if they are given in the product data; never guess them
+- ${sizeData.fitGuidance ? `Use this sizing guidance: "${sizeData.fitGuidance}"` : 'No sizing guidance is held: do not say "true to size", "runs small" or "runs large"; point to the size chart instead'}`;
+}
+
 export async function generateProductDescriptions(params: GenerateDescriptionParams): Promise<string[]> {
   if (!genAI) {
     throw new Error('Gemini API not initialized. Please set GEMINI_API_KEY in environment.');
@@ -561,12 +601,7 @@ Feature + Benefit Format (MANDATORY):
 - ❌ WRONG: "100% cotton"
 - ✅ CORRECT: "Premium Cotton: Soft, breathable fabric keeps you cool all day"
 
-${params.sizeData ? `Size & Fit (MANDATORY for Apparel):
-- Include fit type (Baggy, Slim, Regular, Oversized, etc.)
-- Include material composition and care instructions
-- Use sizing guidance ("True to size" or "Runs small/large")` : `Size & Fit Section: SKIP - This is an Accessories product without size charts.
-- DO NOT include a Size & Fit section in the description.
-- Focus on Key Features and Product Details instead.`}
+${sizeFitInstruction(params.sizeData)}
 
 CRITICAL CAPITALIZATION RULES (SEO Best Practices):
 
@@ -637,19 +672,11 @@ Example: "The nylon ripstop fabric provides exceptional durability. Elastic wais
 ${params.sizeData ? `<h2>Size &amp; Fit</h2>
 <ul>
   <li><strong>Fit Style:</strong> [Direct fit description - 10-15 words. ${params.sizeData?.fitGuidance ? `Use this guidance: "${params.sizeData.fitGuidance}"` : 'Start with fit type, NOT transition word. Example: "Features a relaxed baggy fit for comfortable streetwear style."'}]</li>
-  <li><strong>Sizing Guide:</strong> [Size tips - 10-15 words. ${params.sizeData?.fitGuidance ? `Incorporate fit guidance provided above.` : 'Example: "True to size, select your regular size for best fit."'}]</li>
+  <li><strong>Sizing Guide:</strong> [Size tips - 10-15 words. ${params.sizeData?.fitGuidance ? `Incorporate fit guidance provided above.` : 'Do not claim how it fits (no "true to size", "runs small/large"). Example: "Check the size chart above to find your size."'}]</li>
 ${params.sizeData?.sizesAvailable ? `  <li><strong>Available Sizes:</strong> ${params.sizeData.sizesAvailable.join(', ')}</li>` : ''}
 </ul>` : ''}
 
-<h2>Material</h2>
-<ul>
-  <li><strong>Fabric:</strong> [Material composition - 10-15 words. ${params.enrichedData?.materialComposition ? `Use: "${params.enrichedData.materialComposition}"` : params.material ? `Use: "${params.material}"` : 'Example: "Made from 100% polyester for durability and comfort."'}]</li>
-  <li><strong>Care Instructions:</strong> [Care info - 10-15 words. ${params.enrichedData?.careInstructions ? `Use: "${params.enrichedData.careInstructions}"` : params.careInstructions ? `Use: "${params.careInstructions}"` : 'Example: "Machine wash cold, tumble dry low for easy care."'}]</li>
-${params.styleNumber ? `  <li><strong>Style Number:</strong> ${params.styleNumber}</li>` : ''}
-${params.color ? `  <li><strong>Color:</strong> ${params.color}</li>` : ''}
-${params.fitType ? `  <li><strong>Fit Type:</strong> ${params.fitType}</li>` : ''}
-</ul>
-
+${buildMaterialSection(params)}
 <h2>About the Brand</h2>
 ${params.brandData && (params.brandData.description || params.brandData.specialty) ? `<p>[Write 2-3 sentences about the brand "${params.brandData.name}". ${params.brandData.description ? `Use this brand description: "${params.brandData.description}"` : ''} ${params.brandData.specialty ? `Mention their specialty: ${params.brandData.specialty}.` : ''} ${params.brandData.foundedYear ? `Founded in ${params.brandData.foundedYear}.` : ''} ${params.brandData.targetAudience ? `Designed for ${params.brandData.targetAudience}.` : ''} Keep it concise and relevant to the product. MAX 50 words.]</p>` : `<p>[Write 2-3 sentences about the brand "${params.brand || 'this brand'}". Describe what they are known for in the fashion/apparel industry. Keep it concise and relevant to the product. MAX 50 words.]</p>`}
 
@@ -671,7 +698,7 @@ HTML FORMATTING RULES:
 - ✅ ESCAPE special characters: Use &amp; for &, &quot; for ", &lt; for <, &gt; for >
 - ✅ CLOSE all tags properly (<p>...</p>, <h2>...</h2>, <ul>...</ul>)
 - ✅ NEST tags properly (ul > li, not backwards)
-- ✅ ALWAYS include Material section with fabric composition (critical for SEO)
+- ✅ Include the Material section exactly as given in the template; if the template has none, do not add one. Never state fabric, fiber percentages or care steps that are not in the product data.
 - ✅ ALWAYS include About the Brand section
 
 **List Requirements** (CRITICAL - Yoast checks for bullet/numbered lists):
