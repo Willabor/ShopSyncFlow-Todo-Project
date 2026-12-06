@@ -8,6 +8,13 @@
  *   --model <name>       Gemini model (default gemini-3.5-flash-lite: Google shut
  *                        gemini-2.5-flash down on 2026-12-01 and routes it there)
  *   --concurrency <n>    rows in flight at once (default 4)
+ *   --rpm <n>            REQUIRED (unless --offline): requests per minute; calls
+ *                        are spaced 60/n seconds apart. Set it below the model's
+ *                        free-tier RPM in AI Studio.
+ *   --max-calls <n>      REQUIRED (unless --offline): daily budget of API requests
+ *                        (failed ones count too) for this output file, per Pacific
+ *                        day (Google resets requests-per-day at midnight Pacific).
+ *                        Set it well under the model's RPD so the app keeps its share.
  *   --limit <n>          only the first n rows not yet done (for a trial)
  *   --offline            no AI: the "model" returns the old text unchanged.
  *                        Only for checking the pipeline and the file format.
@@ -24,6 +31,16 @@
  * Resumable: if output.csv exists, rows already in it (except flag "error")
  * are not sent again. A summary goes to stderr and to <output>.summary.json.
  *
+ * Quota (scripts/lib/quota-guard.ts): the run STOPS cleanly - summary written,
+ * remaining rows left open for the next run, exit code 3 - when
+ *   - the --max-calls budget for today is used up (requests sent by earlier
+ *     runs today are read from the summary file), or
+ *   - Gemini answers 429 for a per-day quota, or
+ *   - a 429 does not clear after 5 retries.
+ * A per-minute 429 (or 5xx / network error) waits (Google's retry delay, at
+ * least 2, 4, 8, 16, 32 s) and retries. A row cut off by a stop is not written,
+ * so the next run does it again from the start.
+ *
  * What it touches: reads input.csv, writes output.csv and the summary file,
  * calls the Gemini API (GEMINI_API_KEY). It has no Shopify client and no
  * database connection.
@@ -32,6 +49,7 @@ import * as fs from "fs";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { rewriteSalesPoint, salesPointLength, factCode, type CompleteFn, type RewriteInput } from "../shared/sales-point-rewrite.ts";
 import { parseCsv, csvCell, columns, parseAllowedCaps } from "./lib/sales-point-csv.ts";
+import { quotaGuard, StopRun, pacificDay } from "./lib/quota-guard.ts";
 
 const OUT_COLUMNS = [
   "product_id", "key", "vendor", "title", "old_text", "new_text", "old_length", "new_length", "pass",
@@ -42,16 +60,32 @@ function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
-const positional = process.argv.slice(2).filter((a, i, all) => !a.startsWith("--") && !(i > 0 && /^--(model|concurrency|limit)$/.test(all[i - 1])));
+const positional = process.argv.slice(2).filter((a, i, all) => !a.startsWith("--") && !(i > 0 && /^--(model|concurrency|limit|rpm|max-calls)$/.test(all[i - 1])));
 const [inputFile, outputFile] = positional;
 if (!inputFile || !outputFile) {
-  console.error("Usage: npx tsx scripts/rewrite-sales-points.ts input.csv output.csv [--model m] [--concurrency n] [--limit n] [--offline]");
+  console.error("Usage: npx tsx scripts/rewrite-sales-points.ts input.csv output.csv --rpm n --max-calls n [--model m] [--concurrency n] [--limit n] [--offline]");
   process.exit(2);
 }
 const offline = process.argv.includes("--offline");
 const model = arg("model") ?? "gemini-3.5-flash-lite";
 const concurrency = Math.max(1, Number(arg("concurrency") ?? 4));
 const limit = arg("limit") !== undefined ? Number(arg("limit")) : Infinity;
+const positiveInt = (name: string): number | undefined => {
+  const v = arg(name);
+  if (v === undefined) return undefined;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1) {
+    console.error(`--${name} must be a whole number of 1 or more (got "${v}")`);
+    process.exit(2);
+  }
+  return n;
+};
+const rpm = positiveInt("rpm");
+const maxCalls = positiveInt("max-calls");
+if (!offline && (rpm === undefined || maxCalls === undefined)) {
+  console.error("--rpm and --max-calls are required: read the model's free-tier RPM and RPD in AI Studio and set both well under them, so the app keeps its share of the quota.");
+  process.exit(2);
+}
 
 // ---- input ----
 const [header, ...data] = parseCsv(fs.readFileSync(inputFile, "utf8").replace(/^﻿/, ""));
@@ -94,8 +128,17 @@ fs.writeFileSync(outputFile, [OUT_COLUMNS.join(","), ...[...done.values()].map((
 const todo = rows.filter((r) => !done.has(rowKey(r.productId, r.key))).slice(0, limit);
 
 // ---- model ----
-const usage = { calls: 0, promptTokens: 0, outputTokens: 0, thoughtTokens: 0, totalTokens: 0, retries: 0 };
-function geminiComplete(): CompleteFn {
+const summaryFile = `${outputFile}.summary.json`;
+const today = pacificDay();
+// requests already sent today for this output file (earlier runs), so --max-calls is a DAILY budget
+const callsByDay: Record<string, number> = (() => {
+  if (!fs.existsSync(summaryFile)) return {};
+  try { return JSON.parse(fs.readFileSync(summaryFile, "utf8")).calls_by_pacific_day ?? {}; } catch { return {}; }
+})();
+const usedBefore = callsByDay[today] ?? 0;
+
+const usage = { calls: 0, promptTokens: 0, outputTokens: 0, thoughtTokens: 0, totalTokens: 0 };
+function geminiCall(): (prompt: string) => Promise<string> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) {
     console.error("GEMINI_API_KEY is not set (use --offline to check the pipeline without AI).");
@@ -103,28 +146,21 @@ function geminiComplete(): CompleteFn {
   }
   const m = new GoogleGenerativeAI(key).getGenerativeModel({ model });
   return async (prompt) => {
-    for (let wait = 2000; ; wait *= 2) {
-      try {
-        const res = await m.generateContent(prompt);
-        usage.calls++;
-        const u: any = res.response.usageMetadata ?? {};
-        usage.promptTokens += u.promptTokenCount ?? 0;
-        usage.outputTokens += u.candidatesTokenCount ?? 0;
-        usage.thoughtTokens += u.thoughtsTokenCount ?? 0;
-        usage.totalTokens += u.totalTokenCount ?? 0;
-        return res.response.text();
-      } catch (e: any) {
-        const status = e?.status ?? 0;
-        if (wait > 32000 || !(status === 429 || status >= 500 || status === 0)) throw e;
-        usage.retries++;
-        await new Promise((r) => setTimeout(r, wait));
-      }
-    }
+    const res = await m.generateContent(prompt);
+    usage.calls++;
+    const u: any = res.response.usageMetadata ?? {};
+    usage.promptTokens += u.promptTokenCount ?? 0;
+    usage.outputTokens += u.candidatesTokenCount ?? 0;
+    usage.thoughtTokens += u.thoughtsTokenCount ?? 0;
+    usage.totalTokens += u.totalTokenCount ?? 0;
+    return res.response.text();
   };
 }
-const complete: CompleteFn = offline
-  ? (() => { const fake: CompleteFn = async (p) => { usage.calls++; return /Old sales point: (.*)/.exec(p)?.[1] ?? ""; }; return fake; })()
-  : geminiComplete();
+const call = offline
+  ? async (p: string) => { usage.calls++; return /Old sales point: (.*)/.exec(p)?.[1] ?? ""; }
+  : geminiCall();
+const guard = quotaGuard(call, { maxCalls: maxCalls ?? Infinity, usedBefore, rpm });
+const complete: CompleteFn = guard.complete;
 
 // ---- run ----
 const summary = {
@@ -138,6 +174,16 @@ const summary = {
   new_fact_in_rejected_candidates: {} as Record<string, number>,
   attempts_total: 0,
   usage,
+  rpm: rpm ?? null,
+  max_calls_per_day: maxCalls ?? null,
+  stopped: null as string | null,
+  stop_detail: "",
+  rows_left_open: 0,
+  api_requests_this_run: 0,
+  api_retries_this_run: 0,
+  pacific_day: today,
+  calls_used_today: 0,
+  calls_by_pacific_day: callsByDay,
 };
 const bump = (o: Record<string, number>, k: string) => { o[k] = (o[k] ?? 0) + 1; };
 
@@ -155,6 +201,7 @@ async function one(row: RewriteInput): Promise<void> {
       r.pass ? "yes" : "no", r.failedRules.join("; "), r.warnings.join("; "), r.newFacts.map(factCode).join("; "),
       r.attempts, r.flag, r.lastCandidate, row.allowedCaps.join(" ")];
   } catch (e: any) {
+    if (e instanceof StopRun) return; // quota stop: row not written, the next run does it again
     bump(summary.flags, "error");
     line = [row.productId, row.key, row.vendor, row.title, row.oldText, "", salesPointLength(row.oldText.trim()), "",
       "no", `error: ${String(e?.message ?? e).slice(0, 200)}`, "", "", "", "error", "", row.allowedCaps.join(" ")];
@@ -167,12 +214,24 @@ async function one(row: RewriteInput): Promise<void> {
 (async () => {
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(concurrency, todo.length) }, async () => {
-    while (next < todo.length) await one(todo[next++]);
+    while (next < todo.length && !guard.state.stopped) await one(todo[next++]);
   }));
-  fs.writeFileSync(`${outputFile}.summary.json`, JSON.stringify(summary, null, 2) + "\n");
+  summary.api_requests_this_run = guard.state.requests;
+  summary.api_retries_this_run = guard.state.retries;
+  summary.calls_used_today = usedBefore + guard.state.requests;
+  summary.calls_by_pacific_day = { ...callsByDay, [today]: summary.calls_used_today };
+  summary.stopped = guard.state.stopped;
+  summary.stop_detail = guard.state.stopDetail;
+  summary.rows_left_open = rows.length - done.size - summary.processed;
+  fs.writeFileSync(summaryFile, JSON.stringify(summary, null, 2) + "\n");
   console.error(`rows ${rows.length}: ${done.size} already done, ${summary.processed} processed now`);
   console.error("flags:", JSON.stringify(summary.flags));
   console.error("failed rules (final):", JSON.stringify(summary.failed_rules));
   console.error("new_fact (final rows):", JSON.stringify(summary.new_fact_final), "| in rejected candidates:", JSON.stringify(summary.new_fact_in_rejected_candidates));
-  console.error(`model ${summary.model}: ${usage.calls} calls, tokens prompt ${usage.promptTokens} / output ${usage.outputTokens} / thinking ${usage.thoughtTokens}, ${usage.retries} API retries`);
+  console.error(`model ${summary.model}: ${usage.calls} calls, tokens prompt ${usage.promptTokens} / output ${usage.outputTokens} / thinking ${usage.thoughtTokens}, ${guard.state.retries} API retries`);
+  console.error(`requests: ${guard.state.requests} this run, ${summary.calls_used_today} today (${today} Pacific)${maxCalls ? ` of --max-calls ${maxCalls}` : ""}; rows left open: ${summary.rows_left_open}`);
+  if (guard.state.stopped) {
+    console.error(`STOPPED: ${guard.state.stopped}${guard.state.stopDetail ? ` - ${guard.state.stopDetail}` : ""}. Run the same command again ${guard.state.stopped === "quota_not_clearing" ? "later" : "after midnight Pacific"}; it resumes with the open rows.`);
+    process.exitCode = 3;
+  }
 })();
