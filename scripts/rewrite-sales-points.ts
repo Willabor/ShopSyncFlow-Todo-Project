@@ -5,8 +5,11 @@
  *   npx tsx scripts/rewrite-sales-points.ts input.csv output.csv [options]
  *
  * Options:
- *   --model <name>       Gemini model (default gemini-3.5-flash-lite: Google shut
+ *   --provider <name>    gemini (default) or openai
+ *   --model <name>       gemini: default gemini-3.5-flash-lite (Google shut
  *                        gemini-2.5-flash down on 2026-12-01 and routes it there)
+ *                        openai: default gpt-6-luna; always sent with
+ *                        reasoning_effort "none" (scripts/lib/openai-call.ts)
  *   --concurrency <n>    rows in flight at once (default 4)
  *   --rpm <n>            REQUIRED (unless --offline): requests per minute; calls
  *                        are spaced 60/n seconds apart. Set it below the model's
@@ -36,20 +39,26 @@
  *   - the --max-calls budget for today is used up (requests sent by earlier
  *     runs today are read from the summary file), or
  *   - Gemini answers 429 for a per-day quota, or
+ *   - OpenAI answers 429 insufficient_quota (the key's spend cap is reached), or
+ *   - the key is refused (401 / 403), or
  *   - a 429 does not clear after 5 retries.
  * A per-minute 429 (or 5xx / network error) waits (Google's retry delay, at
  * least 2, 4, 8, 16, 32 s) and retries. A row cut off by a stop is not written,
  * so the next run does it again from the start.
  *
  * What it touches: reads input.csv, writes output.csv and the summary file,
- * calls the Gemini API (GEMINI_API_KEY). It has no Shopify client and no
- * database connection.
+ * calls the Gemini API (env GEMINI_API_KEY) or the OpenAI API (env
+ * OPENAI_API_KEY). Keys are read from the environment only - never from
+ * argv or a file - and never printed. It has no Shopify client and no
+ * database connection. With openai the summary has an estimated USD cost
+ * (prices in scripts/lib/openai-call.ts); the bill is on the key's usage page.
  */
 import * as fs from "fs";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { rewriteSalesPoint, salesPointLength, factCode, type CompleteFn, type RewriteInput } from "../shared/sales-point-rewrite.ts";
 import { parseCsv, csvCell, columns, parseAllowedCaps } from "./lib/sales-point-csv.ts";
 import { quotaGuard, StopRun, pacificDay } from "./lib/quota-guard.ts";
+import { openaiCall, emptyUsage, estimateUsd, hideKeys, OPENAI_DEFAULT_MODEL, OPENAI_PRICES } from "./lib/openai-call.ts";
 
 const OUT_COLUMNS = [
   "product_id", "key", "vendor", "title", "old_text", "new_text", "old_length", "new_length", "pass",
@@ -60,14 +69,24 @@ function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
-const positional = process.argv.slice(2).filter((a, i, all) => !a.startsWith("--") && !(i > 0 && /^--(model|concurrency|limit|rpm|max-calls)$/.test(all[i - 1])));
+const positional = process.argv.slice(2).filter((a, i, all) => !a.startsWith("--") && !(i > 0 && /^--(provider|model|concurrency|limit|rpm|max-calls)$/.test(all[i - 1])));
 const [inputFile, outputFile] = positional;
 if (!inputFile || !outputFile) {
-  console.error("Usage: npx tsx scripts/rewrite-sales-points.ts input.csv output.csv --rpm n --max-calls n [--model m] [--concurrency n] [--limit n] [--offline]");
+  console.error("Usage: npx tsx scripts/rewrite-sales-points.ts input.csv output.csv --rpm n --max-calls n [--provider gemini|openai] [--model m] [--concurrency n] [--limit n] [--offline]");
   process.exit(2);
 }
 const offline = process.argv.includes("--offline");
-const model = arg("model") ?? "gemini-3.5-flash-lite";
+const provider = arg("provider") ?? "gemini";
+if (provider !== "gemini" && provider !== "openai") {
+  console.error(`--provider must be gemini or openai (got "${provider}")`);
+  process.exit(2);
+}
+const model = arg("model") ?? (provider === "openai" ? OPENAI_DEFAULT_MODEL : "gemini-3.5-flash-lite");
+// catch a model given to the wrong provider before any call
+if ((provider === "openai") === /^gemini/i.test(model)) {
+  console.error(`--model ${model} does not belong to --provider ${provider}`);
+  process.exit(2);
+}
 const concurrency = Math.max(1, Number(arg("concurrency") ?? 4));
 const limit = arg("limit") !== undefined ? Number(arg("limit")) : Infinity;
 const positiveInt = (name: string): number | undefined => {
@@ -137,7 +156,7 @@ const callsByDay: Record<string, number> = (() => {
 })();
 const usedBefore = callsByDay[today] ?? 0;
 
-const usage = { calls: 0, promptTokens: 0, outputTokens: 0, thoughtTokens: 0, totalTokens: 0 };
+const usage = emptyUsage();
 function geminiCall(): (prompt: string) => Promise<string> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) {
@@ -150,20 +169,31 @@ function geminiCall(): (prompt: string) => Promise<string> {
     usage.calls++;
     const u: any = res.response.usageMetadata ?? {};
     usage.promptTokens += u.promptTokenCount ?? 0;
-    usage.outputTokens += u.candidatesTokenCount ?? 0;
+    usage.cachedTokens += u.cachedContentTokenCount ?? 0;
+    usage.outputTokens += (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0); // Gemini bills thinking as output
     usage.thoughtTokens += u.thoughtsTokenCount ?? 0;
     usage.totalTokens += u.totalTokenCount ?? 0;
     return res.response.text();
   };
 }
+function openaiFromEnv(): (prompt: string) => Promise<string> {
+  const key = process.env.OPENAI_API_KEY;
+  if (!key) {
+    console.error("OPENAI_API_KEY is not set (use --offline to check the pipeline without AI).");
+    process.exit(2);
+  }
+  if (!OPENAI_PRICES[model]) console.error(`note: no price for ${model} in scripts/lib/openai-call.ts; the summary will have no cost estimate`);
+  return openaiCall({ key, model, usage });
+}
 const call = offline
   ? async (p: string) => { usage.calls++; return /Old sales point: (.*)/.exec(p)?.[1] ?? ""; }
-  : geminiCall();
+  : provider === "openai" ? openaiFromEnv() : geminiCall();
 const guard = quotaGuard(call, { maxCalls: maxCalls ?? Infinity, usedBefore, rpm });
 const complete: CompleteFn = guard.complete;
 
 // ---- run ----
 const summary = {
+  provider: offline ? "offline" : provider,
   model: offline ? "offline (no AI)" : model,
   input_rows: rows.length,
   already_done: done.size,
@@ -174,6 +204,7 @@ const summary = {
   new_fact_in_rejected_candidates: {} as Record<string, number>,
   attempts_total: 0,
   usage,
+  estimated_usd: null as number | null,
   rpm: rpm ?? null,
   max_calls_per_day: maxCalls ?? null,
   stopped: null as string | null,
@@ -204,7 +235,7 @@ async function one(row: RewriteInput): Promise<void> {
     if (e instanceof StopRun) return; // quota stop: row not written, the next run does it again
     bump(summary.flags, "error");
     line = [row.productId, row.key, row.vendor, row.title, row.oldText, "", salesPointLength(row.oldText.trim()), "",
-      "no", `error: ${String(e?.message ?? e).slice(0, 200)}`, "", "", "", "error", "", row.allowedCaps.join(" ")];
+      "no", `error: ${hideKeys(String(e?.message ?? e)).slice(0, 200)}`, "", "", "", "error", "", row.allowedCaps.join(" ")];
   }
   fs.appendFileSync(outputFile, line.map(csvCell).join(",") + "\n");
   summary.processed++;
@@ -223,15 +254,22 @@ async function one(row: RewriteInput): Promise<void> {
   summary.stopped = guard.state.stopped;
   summary.stop_detail = guard.state.stopDetail;
   summary.rows_left_open = rows.length - done.size - summary.processed;
+  if (!offline && provider === "openai") summary.estimated_usd = estimateUsd(model, usage);
   fs.writeFileSync(summaryFile, JSON.stringify(summary, null, 2) + "\n");
   console.error(`rows ${rows.length}: ${done.size} already done, ${summary.processed} processed now`);
   console.error("flags:", JSON.stringify(summary.flags));
   console.error("failed rules (final):", JSON.stringify(summary.failed_rules));
   console.error("new_fact (final rows):", JSON.stringify(summary.new_fact_final), "| in rejected candidates:", JSON.stringify(summary.new_fact_in_rejected_candidates));
-  console.error(`model ${summary.model}: ${usage.calls} calls, tokens prompt ${usage.promptTokens} / output ${usage.outputTokens} / thinking ${usage.thoughtTokens}, ${guard.state.retries} API retries`);
+  console.error(`model ${summary.model}: ${usage.calls} calls, tokens prompt ${usage.promptTokens} / output ${usage.outputTokens} / thinking ${usage.thoughtTokens}, cached ${usage.cachedTokens}, ${guard.state.retries} API retries`);
+  if (summary.estimated_usd !== null) console.error(`estimated cost: $${summary.estimated_usd.toFixed(4)} (estimate from list prices; the bill is on the key's usage page)`);
+  if (!offline && provider === "openai" && usage.thoughtTokens > 0) console.error(`WARNING: ${usage.thoughtTokens} reasoning tokens despite reasoning_effort "none" - check before a bigger run`);
   console.error(`requests: ${guard.state.requests} this run, ${summary.calls_used_today} today (${today} Pacific)${maxCalls ? ` of --max-calls ${maxCalls}` : ""}; rows left open: ${summary.rows_left_open}`);
   if (guard.state.stopped) {
-    console.error(`STOPPED: ${guard.state.stopped}${guard.state.stopDetail ? ` - ${guard.state.stopDetail}` : ""}. Run the same command again ${guard.state.stopped === "quota_not_clearing" ? "later" : "after midnight Pacific"}; it resumes with the open rows.`);
+    console.error(`STOPPED: ${guard.state.stopped}${guard.state.stopDetail ? ` - ${guard.state.stopDetail}` : ""}. ${({
+      quota_not_clearing: "Run the same command again later",
+      spend_cap: "The key's spend cap is reached: nothing more can be sent until the cap is raised (Willabor's decision)",
+      auth: "The key was refused: check that the right key is in the environment",
+    } as Record<string, string>)[guard.state.stopped] ?? "Run the same command again after midnight Pacific"}; the next run resumes with the open rows.`);
     process.exitCode = 3;
   }
 })();

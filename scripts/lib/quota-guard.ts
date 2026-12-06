@@ -12,10 +12,16 @@
  *     retries also stops the run ("quota_not_clearing") instead of
  *     failing row after row.
  *
+ * OpenAI (scripts/lib/openai-call.ts errors carry status + code):
+ *   - 429 insufficient_quota = the key's spend cap is reached -> stop ("spend_cap")
+ *   - 401 / 403 = key missing, wrong or not allowed -> stop ("auth"), instead
+ *     of failing every row with the same error
+ *   - 429 rate_limit_exceeded -> per-minute: wait and retry
+ *
  * After a stop, every later call throws StopRun at once and sends nothing.
  */
 
-export type StopReason = "max_calls" | "daily_quota" | "quota_not_clearing";
+export type StopReason = "max_calls" | "daily_quota" | "quota_not_clearing" | "spend_cap" | "auth";
 
 export class StopRun extends Error {
   // a plain field, not a "public" constructor parameter: node 22 type stripping
@@ -35,10 +41,13 @@ export function pacificDay(d: Date = new Date()): string {
 /**
  * "daily" for a 429 that names a per-day quota (quotaId
  * GenerateRequestsPerDayPerProjectPerModel-FreeTier, or a per-day metric in
- * the message), "minute" for any other 429, "other" for everything else.
+ * the message), "spend_cap" for OpenAI's 429 insufficient_quota, "auth" for
+ * 401/403, "minute" for any other 429, "other" for everything else.
  */
-export function quotaKind(e: any): "daily" | "minute" | "other" {
+export function quotaKind(e: any): "daily" | "spend_cap" | "auth" | "minute" | "other" {
+  if (e?.status === 401 || e?.status === 403) return "auth";
   if (e?.status !== 429) return "other";
+  if (e?.code === "insufficient_quota") return "spend_cap";
   const text = `${e?.message ?? ""} ${JSON.stringify(e?.errorDetails ?? "")}`;
   return /per[\s_-]?day|perday/i.test(text) ? "daily" : "minute";
 }
@@ -106,6 +115,7 @@ export function quotaGuard<T>(call: (prompt: string) => Promise<T>, o: GuardOpti
       } catch (e: any) {
         const kind = quotaKind(e);
         if (kind === "daily") stop("daily_quota", String(e?.message ?? "").slice(0, 160));
+        if (kind === "spend_cap" || kind === "auth") stop(kind, String(e?.message ?? "").slice(0, 160));
         const status = e?.status ?? 0;
         const transient = kind === "minute" || status >= 500 || status === 0;
         if (!transient) throw e;
