@@ -115,6 +115,9 @@ describe("rewriteSalesPoint", () => {
   });
 });
 
+// CLI tests spawn several node processes: slow on Windows (11.8 s seen), so not vitest's 10 s default
+const CLI_TIMEOUT_MS = 60_000;
+
 describe("rewrite-sales-points CLI (--offline, no AI, no network)", () => {
   const root = join(__dirname, "../..");
   const run = (input: string, out: string, extra: string[] = []) =>
@@ -147,7 +150,7 @@ describe("rewrite-sales-points CLI (--offline, no AI, no network)", () => {
     expect(existsSync(`${out}.summary.json`)).toBe(true);
     const s = JSON.parse(readFileSync(`${out}.summary.json`, "utf8"));
     expect(s).toMatchObject({ model: "offline (no AI)", input_rows: 4, already_done: 2, processed: 2 });
-  });
+  }, CLI_TIMEOUT_MS);
 
   it("refuses to run without the key unless --offline, and rejects bad input before any call", () => {
     const dir = mkdtempSync(join(tmpdir(), "sp-rw-"));
@@ -160,5 +163,5 @@ describe("rewrite-sales-points CLI (--offline, no AI, no network)", () => {
       join(dir, "in.csv"), join(dir, "o2.csv"), "--rpm", "10", "--max-calls", "10", "--rpd", "500", "--ledger", join(dir, "ledger.json")], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GEMINI_API_KEY: "" } });
     writeFileSync(input, `product_id,key,vendor,title,old_text\n1,k,V,T,"STACKED - x"\n`);
     expect(noKey).toThrow(/GEMINI_API_KEY is not set/);
-  });
+  }, CLI_TIMEOUT_MS);
 });

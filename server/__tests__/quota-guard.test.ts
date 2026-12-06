@@ -115,6 +115,9 @@ describe("quotaGuard", () => {
   });
 });
 
+// CLI tests spawn several node processes: slow on Windows (11.8 s seen), so not vitest's 10 s default
+const CLI_TIMEOUT_MS = 60_000;
+
 describe("rewrite-sales-points CLI: --max-calls stop and resume (offline, no network)", () => {
   const root = join(__dirname, "../..");
   const run = (args: string[]) => {
@@ -140,7 +143,7 @@ describe("rewrite-sales-points CLI: --max-calls stop and resume (offline, no net
     expect(run([...io, "--rpm", "10", "--max-calls", "451", "--rpd", "500", ...L]).err).toMatch(/leaves the app fewer than 50 .* use at most 450/);
     // 450 of 500 is allowed: it gets past the checks to the missing key
     expect(run([...io, "--rpm", "10", "--max-calls", "450", "--rpd", "500", ...L]).err).toMatch(/GEMINI_API_KEY is not set/);
-  });
+  }, CLI_TIMEOUT_MS);
 
   // offline, a row that fails the rules uses 3 calls
   const threeRows = (dir: string) => {
@@ -181,7 +184,7 @@ describe("rewrite-sales-points CLI: --max-calls stop and resume (offline, no net
     const s3 = JSON.parse(readFileSync(`${out}.summary.json`, "utf8"));
     expect(s3).toMatchObject({ stopped: null, api_requests_this_run: 3, calls_used_today: 7, rows_left_open: 0 });
     expect(parseCsv(readFileSync(out, "utf8")).slice(1).map((r) => r[0]).sort()).toEqual(["1", "2", "3"]);
-  });
+  }, CLI_TIMEOUT_MS);
 
   it("a DIFFERENT out file the same day shares the ledger budget (the hole Speedy found)", () => {
     const dir = mkdtempSync(join(tmpdir(), "sp-q-"));
@@ -192,7 +195,7 @@ describe("rewrite-sales-points CLI: --max-calls stop and resume (offline, no net
     expect(b.code).toBe(3);
     const sb = JSON.parse(readFileSync(join(dir, "b.csv.summary.json"), "utf8"));
     expect(sb).toMatchObject({ api_requests_this_run: 0, calls_used_today: 4, stopped: "max_calls" });
-  });
+  }, CLI_TIMEOUT_MS);
 
   it("a second run while the ledger is locked refuses, and sends nothing", () => {
     const dir = mkdtempSync(join(tmpdir(), "sp-q-"));
@@ -203,7 +206,7 @@ describe("rewrite-sales-points CLI: --max-calls stop and resume (offline, no net
     expect(r.err).toMatch(/Another run holds the ledger lock .*pid 999/);
     expect(existsSync(join(dir, "o.csv"))).toBe(false);
     expect(existsSync(join(dir, "ledger.json.lock"))).toBe(true); // not ours: left alone
-  });
+  }, CLI_TIMEOUT_MS);
 
   it("prints calls used today next to --rpd and the margin left", () => {
     const dir = mkdtempSync(join(tmpdir(), "sp-q-"));
@@ -213,5 +216,5 @@ describe("rewrite-sales-points CLI: --max-calls stop and resume (offline, no net
     expect(r.code).toBe(0);
     const s = JSON.parse(readFileSync(`${out}.summary.json`, "utf8"));
     expect(s).toMatchObject({ rpd: 500, calls_used_today: 6, rpd_margin_left: 494 });
-  });
+  }, CLI_TIMEOUT_MS);
 });

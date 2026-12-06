@@ -106,6 +106,9 @@ describe("quota guard with OpenAI errors", () => {
   });
 });
 
+// CLI tests spawn several node processes: slow on Windows (11.8 s seen), so not vitest's 10 s default
+const CLI_TIMEOUT_MS = 60_000;
+
 describe("rewrite-sales-points CLI --provider (no network)", () => {
   const root = join(__dirname, "../..");
   const run = (args: string[], env: Record<string, string> = {}) => {
@@ -129,7 +132,7 @@ describe("rewrite-sales-points CLI --provider (no network)", () => {
     const r = run([f.in, f.out, "--provider", "openai", ...flags]);
     expect(r.code).toBe(2);
     expect(r.err).toMatch(/OPENAI_API_KEY is not set/);
-  });
+  }, CLI_TIMEOUT_MS);
 
   it("refuses an unknown provider and a model of the other provider", () => {
     const f = input();
@@ -138,5 +141,5 @@ describe("rewrite-sales-points CLI --provider (no network)", () => {
       .toMatch(/does not belong to --provider openai/);
     expect(run([f.in, f.out, "--model", "gpt-6-luna", ...flags], { GEMINI_API_KEY: "fake" }).err)
       .toMatch(/does not belong to --provider gemini/);
-  });
+  }, CLI_TIMEOUT_MS);
 });
