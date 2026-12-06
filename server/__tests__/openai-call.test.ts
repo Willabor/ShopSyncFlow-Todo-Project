@@ -122,7 +122,7 @@ describe("rewrite-sales-points CLI --provider (no network)", () => {
     writeFileSync(join(dir, "in.csv"), `product_id,key,vendor,title,old_text\n1,k,V,T,"STACKED - x"\n`);
     return { dir, in: join(dir, "in.csv"), out: join(dir, "o.csv") };
   };
-  const flags = ["--rpm", "10", "--max-calls", "10"];
+  const flags = ["--rpm", "10", "--max-calls", "10", "--rpd", "500", "--ledger", join(mkdtempSync(join(tmpdir(), "sp-oa-l-")), "ledger.json")];
 
   it("openai without OPENAI_API_KEY refuses before any call", () => {
     const f = input();

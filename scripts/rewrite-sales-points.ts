@@ -15,9 +15,17 @@
  *                        are spaced 60/n seconds apart. Set it below the model's
  *                        free-tier RPM in AI Studio.
  *   --max-calls <n>      REQUIRED (unless --offline): daily budget of API requests
- *                        (failed ones count too) for this output file, per Pacific
- *                        day (Google resets requests-per-day at midnight Pacific).
- *                        Set it well under the model's RPD so the app keeps its share.
+ *                        (failed ones count too) per provider + model, per Pacific
+ *                        day (Google resets requests-per-day at midnight Pacific),
+ *                        counted in the --ledger file across ALL runs.
+ *   --ledger <path>      REQUIRED (unless --offline): one fixed JSON file that
+ *                        counts requests per provider/model/day for every run,
+ *                        whatever the output file (scripts/lib/call-ledger.ts).
+ *                        Locked while a run is active: a second run refuses.
+ *                        In a throwaway container: a mounted host path.
+ *   --rpd <n>            REQUIRED for gemini (unless --offline): the model's
+ *                        requests-per-day limit as read in AI Studio. A
+ *                        --max-calls that leaves the app fewer than 50 is refused.
  *   --limit <n>          only the first n rows not yet done (for a trial)
  *   --offline            no AI: the "model" returns the old text unchanged.
  *                        Only for checking the pipeline and the file format.
@@ -37,7 +45,7 @@
  * Quota (scripts/lib/quota-guard.ts): the run STOPS cleanly - summary written,
  * remaining rows left open for the next run, exit code 3 - when
  *   - the --max-calls budget for today is used up (requests sent by earlier
- *     runs today are read from the summary file), or
+ *     runs today, any output file, are read from the --ledger file), or
  *   - Gemini answers 429 for a per-day quota, or
  *   - OpenAI answers 429 insufficient_quota (the key's spend cap is reached), or
  *   - the key is refused (401 / 403), or
@@ -58,6 +66,7 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 import { rewriteSalesPoint, salesPointLength, factCode, type CompleteFn, type RewriteInput } from "../shared/sales-point-rewrite.ts";
 import { parseCsv, csvCell, columns, parseAllowedCaps } from "./lib/sales-point-csv.ts";
 import { quotaGuard, StopRun, pacificDay } from "./lib/quota-guard.ts";
+import { openLedger, LedgerLocked, APP_RESERVE_PER_DAY } from "./lib/call-ledger.ts";
 import { openaiCall, emptyUsage, estimateUsd, hideKeys, OPENAI_DEFAULT_MODEL, OPENAI_PRICES } from "./lib/openai-call.ts";
 
 const OUT_COLUMNS = [
@@ -69,10 +78,10 @@ function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
-const positional = process.argv.slice(2).filter((a, i, all) => !a.startsWith("--") && !(i > 0 && /^--(provider|model|concurrency|limit|rpm|max-calls)$/.test(all[i - 1])));
+const positional = process.argv.slice(2).filter((a, i, all) => !a.startsWith("--") && !(i > 0 && /^--(provider|model|concurrency|limit|rpm|max-calls|ledger|rpd)$/.test(all[i - 1])));
 const [inputFile, outputFile] = positional;
 if (!inputFile || !outputFile) {
-  console.error("Usage: npx tsx scripts/rewrite-sales-points.ts input.csv output.csv --rpm n --max-calls n [--provider gemini|openai] [--model m] [--concurrency n] [--limit n] [--offline]");
+  console.error("Usage: npx tsx scripts/rewrite-sales-points.ts input.csv output.csv --rpm n --max-calls n --ledger path [--rpd n] [--provider gemini|openai] [--model m] [--concurrency n] [--limit n] [--offline]");
   process.exit(2);
 }
 const offline = process.argv.includes("--offline");
@@ -101,8 +110,18 @@ const positiveInt = (name: string): number | undefined => {
 };
 const rpm = positiveInt("rpm");
 const maxCalls = positiveInt("max-calls");
-if (!offline && (rpm === undefined || maxCalls === undefined)) {
-  console.error("--rpm and --max-calls are required: read the model's free-tier RPM and RPD in AI Studio and set both well under them, so the app keeps its share of the quota.");
+const rpd = positiveInt("rpd");
+const ledgerPath = arg("ledger");
+if (!offline && (rpm === undefined || maxCalls === undefined || !ledgerPath)) {
+  console.error("--rpm, --max-calls and --ledger are required: read the model's RPM and daily limit (AI Studio for Gemini, the limits page for OpenAI), set --rpm and --max-calls well under them, and point --ledger at one fixed file that every run shares.");
+  process.exit(2);
+}
+if (!offline && provider === "gemini" && rpd === undefined) {
+  console.error("--rpd is required for gemini: the model's requests-per-day limit as read in AI Studio (the app shares it).");
+  process.exit(2);
+}
+if (rpd !== undefined && maxCalls !== undefined && maxCalls > rpd - APP_RESERVE_PER_DAY) {
+  console.error(`--max-calls ${maxCalls} leaves the app fewer than ${APP_RESERVE_PER_DAY} of --rpd ${rpd} a day; use at most ${rpd - APP_RESERVE_PER_DAY}.`);
   process.exit(2);
 }
 
@@ -132,6 +151,24 @@ if (dup.length) {
   process.exit(2);
 }
 
+// ---- ledger: taken BEFORE the output file is touched, so a refused run changes nothing ----
+const today = pacificDay();
+const scope = `${offline ? "offline" : provider}/${offline ? "offline" : model}`;
+// requests already sent today by ANY run for this provider/model, so --max-calls is a DAILY budget
+let ledger: ReturnType<typeof openLedger> | null = null;
+if (ledgerPath) {
+  try {
+    ledger = openLedger(ledgerPath, scope, today);
+  } catch (e: any) {
+    console.error(e instanceof LedgerLocked ? e.message : `Cannot open the ledger: ${e?.message ?? e}`);
+    process.exit(2);
+  }
+  // release the lock however the process ends
+  process.on("exit", () => ledger?.release());
+  for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { ledger?.release(); process.exit(130); });
+}
+const usedBefore = ledger?.usedBefore ?? 0;
+
 // ---- resume ----
 const done = new Map<string, string[]>();
 if (fs.existsSync(outputFile)) {
@@ -148,13 +185,6 @@ const todo = rows.filter((r) => !done.has(rowKey(r.productId, r.key))).slice(0, 
 
 // ---- model ----
 const summaryFile = `${outputFile}.summary.json`;
-const today = pacificDay();
-// requests already sent today for this output file (earlier runs), so --max-calls is a DAILY budget
-const callsByDay: Record<string, number> = (() => {
-  if (!fs.existsSync(summaryFile)) return {};
-  try { return JSON.parse(fs.readFileSync(summaryFile, "utf8")).calls_by_pacific_day ?? {}; } catch { return {}; }
-})();
-const usedBefore = callsByDay[today] ?? 0;
 
 const usage = emptyUsage();
 function geminiCall(): (prompt: string) => Promise<string> {
@@ -185,9 +215,11 @@ function openaiFromEnv(): (prompt: string) => Promise<string> {
   if (!OPENAI_PRICES[model]) console.error(`note: no price for ${model} in scripts/lib/openai-call.ts; the summary will have no cost estimate`);
   return openaiCall({ key, model, usage });
 }
-const call = offline
+const send = offline
   ? async (p: string) => { usage.calls++; return /Old sales point: (.*)/.exec(p)?.[1] ?? ""; }
   : provider === "openai" ? openaiFromEnv() : geminiCall();
+// counted in the ledger BEFORE it is sent, so a killed run has still counted it
+const call = (p: string) => { ledger?.add(); return send(p); };
 const guard = quotaGuard(call, { maxCalls: maxCalls ?? Infinity, usedBefore, rpm });
 const complete: CompleteFn = guard.complete;
 
@@ -206,6 +238,10 @@ const summary = {
   usage,
   estimated_usd: null as number | null,
   rpm: rpm ?? null,
+  rpd: rpd ?? null,
+  ledger: ledgerPath ?? null,
+  ledger_scope: scope,
+  rpd_margin_left: null as number | null,
   max_calls_per_day: maxCalls ?? null,
   stopped: null as string | null,
   stop_detail: "",
@@ -214,7 +250,7 @@ const summary = {
   api_retries_this_run: 0,
   pacific_day: today,
   calls_used_today: 0,
-  calls_by_pacific_day: callsByDay,
+  calls_by_pacific_day: {} as Record<string, number>,
 };
 const bump = (o: Record<string, number>, k: string) => { o[k] = (o[k] ?? 0) + 1; };
 
@@ -249,8 +285,9 @@ async function one(row: RewriteInput): Promise<void> {
   }));
   summary.api_requests_this_run = guard.state.requests;
   summary.api_retries_this_run = guard.state.retries;
-  summary.calls_used_today = usedBefore + guard.state.requests;
-  summary.calls_by_pacific_day = { ...callsByDay, [today]: summary.calls_used_today };
+  summary.calls_used_today = ledger ? ledger.usedToday() : guard.state.requests;
+  summary.calls_by_pacific_day = ledger ? ledger.byDay() : { [today]: guard.state.requests };
+  summary.rpd_margin_left = rpd !== undefined ? rpd - summary.calls_used_today : null;
   summary.stopped = guard.state.stopped;
   summary.stop_detail = guard.state.stopDetail;
   summary.rows_left_open = rows.length - done.size - summary.processed;
@@ -264,6 +301,7 @@ async function one(row: RewriteInput): Promise<void> {
   if (summary.estimated_usd !== null) console.error(`estimated cost: $${summary.estimated_usd.toFixed(4)} (estimate from list prices; the bill is on the key's usage page)`);
   if (!offline && provider === "openai" && usage.thoughtTokens > 0) console.error(`WARNING: ${usage.thoughtTokens} reasoning tokens despite reasoning_effort "none" - check before a bigger run`);
   console.error(`requests: ${guard.state.requests} this run, ${summary.calls_used_today} today (${today} Pacific)${maxCalls ? ` of --max-calls ${maxCalls}` : ""}; rows left open: ${summary.rows_left_open}`);
+  if (rpd !== undefined) console.error(`calls used today ${summary.calls_used_today} of --rpd ${rpd}, margin left ${rpd - summary.calls_used_today} (the app's own Gemini calls are NOT in the ledger; this margin is what it has)`);
   if (guard.state.stopped) {
     console.error(`STOPPED: ${guard.state.stopped}${guard.state.stopDetail ? ` - ${guard.state.stopDetail}` : ""}. ${({
       quota_not_clearing: "Run the same command again later",

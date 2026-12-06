@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { quotaGuard, quotaKind, retryDelayMs, pacificDay, StopRun } from "../../scripts/lib/quota-guard";
@@ -127,27 +127,39 @@ describe("rewrite-sales-points CLI: --max-calls stop and resume (offline, no net
     }
   };
 
-  it("real runs need --rpm and --max-calls", () => {
+  it("real runs need --rpm, --max-calls and --ledger; gemini also --rpd, with the app's 50 a day kept", () => {
     const dir = mkdtempSync(join(tmpdir(), "sp-q-"));
     writeFileSync(join(dir, "in.csv"), `product_id,key,vendor,title,old_text\n1,k,V,T,"STACKED - x"\n`);
-    const r = run([join(dir, "in.csv"), join(dir, "o.csv"), "--max-calls", "10"]);
+    const io = [join(dir, "in.csv"), join(dir, "o.csv")];
+    const L = ["--ledger", join(dir, "ledger.json")];
+    const r = run([...io, "--max-calls", "10", "--rpm", "10"]);
     expect(r.code).toBe(2);
-    expect(r.err).toMatch(/--rpm and --max-calls are required/);
-    expect(run([join(dir, "in.csv"), join(dir, "o.csv"), "--rpm", "0", "--max-calls", "10"]).err).toMatch(/--rpm must be a whole number/);
+    expect(r.err).toMatch(/--rpm, --max-calls and --ledger are required/);
+    expect(run([...io, "--rpm", "0", "--max-calls", "10", ...L]).err).toMatch(/--rpm must be a whole number/);
+    expect(run([...io, "--rpm", "10", "--max-calls", "10", ...L]).err).toMatch(/--rpd is required for gemini/);
+    expect(run([...io, "--rpm", "10", "--max-calls", "451", "--rpd", "500", ...L]).err).toMatch(/leaves the app fewer than 50 .* use at most 450/);
+    // 450 of 500 is allowed: it gets past the checks to the missing key
+    expect(run([...io, "--rpm", "10", "--max-calls", "450", "--rpd", "500", ...L]).err).toMatch(/GEMINI_API_KEY is not set/);
   });
 
-  it("stops cleanly at the budget (exit 3, summary written, cut-off row left open); a same-day rerun sends nothing", () => {
-    const dir = mkdtempSync(join(tmpdir(), "sp-q-"));
+  // offline, a row that fails the rules uses 3 calls
+  const threeRows = (dir: string) => {
     const input = join(dir, "in.csv");
-    const out = join(dir, "out.csv");
-    // offline, a row that fails the rules uses 3 calls
     writeFileSync(input, [
       "product_id,key,vendor,title,old_text",
       `1,k1,V,T,"STACKED FIT - one"`,
       `2,k1,V,T,"STACKED FIT - two"`,
       `3,k1,V,T,"Stacked Fit: Already fine"`,
     ].join("\n"));
-    const first = run([input, out, "--offline", "--concurrency", "1", "--max-calls", "4"]);
+    return input;
+  };
+
+  it("stops cleanly at the budget (exit 3, summary written, cut-off row left open); a same-day rerun sends nothing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "sp-q-"));
+    const input = threeRows(dir);
+    const out = join(dir, "out.csv");
+    const L = ["--ledger", join(dir, "ledger.json")];
+    const first = run([input, out, "--offline", "--concurrency", "1", "--max-calls", "4", ...L]);
     expect(first.code).toBe(3);
     expect(first.err).toMatch(/STOPPED: max_calls/);
     const rows = parseCsv(readFileSync(out, "utf8")).slice(1);
@@ -155,16 +167,51 @@ describe("rewrite-sales-points CLI: --max-calls stop and resume (offline, no net
     const s = JSON.parse(readFileSync(`${out}.summary.json`, "utf8"));
     expect(s).toMatchObject({ stopped: "max_calls", api_requests_this_run: 4, calls_used_today: 4, rows_left_open: 2, max_calls_per_day: 4 });
     expect(s.calls_by_pacific_day[s.pacific_day]).toBe(4);
+    const ledger = JSON.parse(readFileSync(join(dir, "ledger.json"), "utf8"));
+    expect(ledger["offline/offline"][s.pacific_day]).toBe(4);
+    expect(existsSync(join(dir, "ledger.json.lock"))).toBe(false); // lock released
 
-    const again = run([input, out, "--offline", "--concurrency", "1", "--max-calls", "4"]);
+    const again = run([input, out, "--offline", "--concurrency", "1", "--max-calls", "4", ...L]);
     expect(again.code).toBe(3);
     const s2 = JSON.parse(readFileSync(`${out}.summary.json`, "utf8"));
     expect(s2).toMatchObject({ api_requests_this_run: 0, calls_used_today: 4, rows_left_open: 2 });
 
-    const more = run([input, out, "--offline", "--concurrency", "1", "--max-calls", "20"]); // a bigger budget the same day
+    const more = run([input, out, "--offline", "--concurrency", "1", "--max-calls", "20", ...L]); // a bigger budget the same day
     expect(more.code).toBe(0);
     const s3 = JSON.parse(readFileSync(`${out}.summary.json`, "utf8"));
     expect(s3).toMatchObject({ stopped: null, api_requests_this_run: 3, calls_used_today: 7, rows_left_open: 0 });
     expect(parseCsv(readFileSync(out, "utf8")).slice(1).map((r) => r[0]).sort()).toEqual(["1", "2", "3"]);
+  });
+
+  it("a DIFFERENT out file the same day shares the ledger budget (the hole Speedy found)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "sp-q-"));
+    const input = threeRows(dir);
+    const L = ["--ledger", join(dir, "ledger.json")];
+    expect(run([input, join(dir, "a.csv"), "--offline", "--concurrency", "1", "--max-calls", "4", ...L]).code).toBe(3);
+    const b = run([input, join(dir, "b.csv"), "--offline", "--concurrency", "1", "--max-calls", "4", ...L]);
+    expect(b.code).toBe(3);
+    const sb = JSON.parse(readFileSync(join(dir, "b.csv.summary.json"), "utf8"));
+    expect(sb).toMatchObject({ api_requests_this_run: 0, calls_used_today: 4, stopped: "max_calls" });
+  });
+
+  it("a second run while the ledger is locked refuses, and sends nothing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "sp-q-"));
+    const input = threeRows(dir);
+    writeFileSync(join(dir, "ledger.json.lock"), "pid 999, since 2026-12-06T00:00:00Z\n");
+    const r = run([input, join(dir, "o.csv"), "--offline", "--max-calls", "20", "--ledger", join(dir, "ledger.json")]);
+    expect(r.code).toBe(2);
+    expect(r.err).toMatch(/Another run holds the ledger lock .*pid 999/);
+    expect(existsSync(join(dir, "o.csv"))).toBe(false);
+    expect(existsSync(join(dir, "ledger.json.lock"))).toBe(true); // not ours: left alone
+  });
+
+  it("prints calls used today next to --rpd and the margin left", () => {
+    const dir = mkdtempSync(join(tmpdir(), "sp-q-"));
+    const input = threeRows(dir);
+    const out = join(dir, "o.csv");
+    const r = run([input, out, "--offline", "--concurrency", "1", "--max-calls", "100", "--rpd", "500", "--ledger", join(dir, "ledger.json")]);
+    expect(r.code).toBe(0);
+    const s = JSON.parse(readFileSync(`${out}.summary.json`, "utf8"));
+    expect(s).toMatchObject({ rpd: 500, calls_used_today: 6, rpd_margin_left: 494 });
   });
 });

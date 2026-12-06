@@ -143,7 +143,7 @@ describe("rewrite-sales-points CLI (--offline, no AI, no network)", () => {
     writeFileSync(input, `product_id,key,text\n1,k,x\n`);
     expect(() => run(input, join(dir, "o.csv"))).toThrow(/Missing column/);
     const noKey = () => execFileSync(process.execPath, [join(root, "node_modules/tsx/dist/cli.mjs"), join(root, "scripts/rewrite-sales-points.ts"),
-      join(dir, "in.csv"), join(dir, "o2.csv"), "--rpm", "10", "--max-calls", "10"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GEMINI_API_KEY: "" } });
+      join(dir, "in.csv"), join(dir, "o2.csv"), "--rpm", "10", "--max-calls", "10", "--rpd", "500", "--ledger", join(dir, "ledger.json")], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GEMINI_API_KEY: "" } });
     writeFileSync(input, `product_id,key,vendor,title,old_text\n1,k,V,T,"STACKED - x"\n`);
     expect(noKey).toThrow(/GEMINI_API_KEY is not set/);
   });
