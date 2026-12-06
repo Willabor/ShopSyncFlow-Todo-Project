@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  rewriteSalesPoint, findNewFacts, buildRewritePrompt, parseRewriteResponse, REWRITE_MAX_ATTEMPTS, type RewriteInput,
+  rewriteSalesPoint, findNewFacts, buildRewritePrompt, parseRewriteResponse, stripEndingFullStop, REWRITE_MAX_ATTEMPTS, type RewriteInput,
 } from "@shared/sales-point-rewrite";
 import { parseCsv } from "../../scripts/lib/sales-point-csv";
 
@@ -57,6 +57,20 @@ describe("rewriteSalesPoint", () => {
     const empty = await rewriteSalesPoint(row("   "), complete);
     expect(empty).toMatchObject({ flag: "empty_old", pass: false, newText: "" });
     expect(complete).not.toHaveBeenCalled();
+  });
+
+  it("kept rows lose ONE ending full stop (house style, no AI); an ellipsis is left alone", async () => {
+    const complete = vi.fn();
+    const r = await rewriteSalesPoint(row("Stacked Fit: Jeans with a stacked leg and a zip fly."), complete);
+    expect(r).toMatchObject({ flag: "kept", pass: true, attempts: 0, newText: "Stacked Fit: Jeans with a stacked leg and a zip fly" });
+    expect(r.warnings).toContain("ending full stop removed (house style)");
+    const untouched = await rewriteSalesPoint(row("Stacked Fit: Jeans with a stacked leg and a zip fly"), complete);
+    expect(untouched.warnings).not.toContain("ending full stop removed (house style)");
+    expect(complete).not.toHaveBeenCalled();
+    expect(stripEndingFullStop("Stacked Fit: More to come...")).toBe("Stacked Fit: More to come...");
+    expect(stripEndingFullStop("Sizes: 8 through 16.")).toBe("Sizes: 8 through 16");
+    expect(stripEndingFullStop("Fit: Sized in the U.S.")).toBe("Fit: Sized in the U.S."); // abbreviation keeps its dot
+    expect(stripEndingFullStop("Made Here: Cut and sewn in L.A. by hand.")).toBe("Made Here: Cut and sewn in L.A. by hand");
   });
 
   it("rejects a candidate that adds a fact, tells the model, and accepts a clean retry", async () => {

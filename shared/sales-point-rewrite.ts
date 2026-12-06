@@ -7,7 +7,9 @@
  *
  * Per row:
  *   - old text empty                       -> flag "empty_old", no model call
- *   - old text already passes every rule   -> kept as it is, flag "kept", no call
+ *   - old text already passes every rule   -> kept, flag "kept", no call. One
+ *     ending full stop is removed (house style: rewrites never end with one,
+ *     so kept rows match them). Not one of the five #22 rules.
  *   - otherwise up to REWRITE_MAX_ATTEMPTS model calls. A candidate is accepted
  *     only if it passes the #22 checker AND the fact guard (no fact that is not
  *     in the old text, the title or the vendor). Rejected candidates go back to
@@ -177,6 +179,16 @@ export function buildRewritePrompt(row: RewriteInput, rejected: Array<{ text: st
   return lines.filter((l) => l !== "").join("\n").replace(/\n(?=Rewrite the|If nothing|Your previous|Reply with)/g, "\n\n");
 }
 
+/**
+ * House style (Speedy, 2026-12-06): no ending full stop. Removes exactly ONE
+ * ending "." - an ellipsis ("...") and a dotted abbreviation at the end
+ * ("U.S.", "e.g.") are left alone. No AI.
+ */
+export function stripEndingFullStop(text: string): string {
+  if (/(?:^|[\s(])(?:\p{L}\.){2,}$/u.test(text)) return text; // U.S. / e.g.
+  return text.replace(/(?<!\.)\.$/, "").trimEnd();
+}
+
 /** One line from the model; null for NONE. Never shortens the text. */
 export function parseRewriteResponse(text: string): string | null {
   const line = text
@@ -185,7 +197,7 @@ export function parseRewriteResponse(text: string): string | null {
   let t = line.replace(/^(?:rewritten(?: sales point)?|rewrite|answer)\s*:\s*/i, "").replace(/^[-*•]\s+/, "").trim();
   if (/^["'“].*["'”]$/.test(t)) t = t.slice(1, -1).trim();
   if (/^NONE\.?$/i.test(t)) return null;
-  return t.replace(/\s+/g, " ").replace(/(?<!\.)\.$/, "");
+  return stripEndingFullStop(t.replace(/\s+/g, " "));
 }
 
 // ---------------------------------------------------------------------------
@@ -205,7 +217,9 @@ export async function rewriteSalesPoint(row: RewriteInput, complete: CompleteFn)
 
   const oldCheck = checkSalesPoint(old, [row.vendor, ...row.allowedCaps].filter(Boolean));
   if (oldCheck.ok) {
-    return { ...base, newText: old, pass: true, failedRules: [], warnings: oldCheck.warnings, attempts: 0, flag: "kept" };
+    const kept = stripEndingFullStop(old);
+    const warnings = kept === old ? oldCheck.warnings : [...oldCheck.warnings, "ending full stop removed (house style)"];
+    return { ...base, newText: kept, pass: true, failedRules: [], warnings, attempts: 0, flag: "kept" };
   }
 
   const rejected: Array<{ text: string; problems: string[] }> = [];
