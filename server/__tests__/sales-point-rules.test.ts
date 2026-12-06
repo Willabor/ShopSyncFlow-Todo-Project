@@ -47,6 +47,18 @@ describe('sales-point rules (#22, approved plan steps 1-3)', () => {
     expect(ok('Easy Care: Machine wash cold and tumble dry low.').ok).toBe(false);
   });
 
+  it('rule 5: a spelled-out percent is a fabric percentage too (rest run row 8930527641832/3)', () => {
+    for (const t of [
+      '100 Percent Cotton: Durable cotton construction ensures long-lasting wear',
+      'Soft Blend: 60 percent cotton and 40 percent polyester',
+      'Soft Blend: 60 per cent cotton',
+      'Pure Cotton: Made of 100-percent cotton',
+      'Pure Cotton: One hundred percent cotton jersey',
+    ]) expect(ok(t).problems, t).toContain('fabric percentage');
+    // "percent" without a number is not a fabric share
+    expect(ok('Bold Look: A tee that is percent of nothing').problems).not.toContain('fabric percentage');
+  });
+
   it('the old generator style fails on several rules at once', () => {
     const old = 'PREMIUM STYLE - Experience the vibrant energy of the Jordan Craig Men Beautiful Game Track Jacket Red, crafted for an exclusive, comfortable fit that elevates your athletic and casual wardrobe effortlessly.';
     const { problems } = ok(old);

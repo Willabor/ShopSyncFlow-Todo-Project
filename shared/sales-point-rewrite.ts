@@ -165,7 +165,7 @@ export function buildRewritePrompt(row: RewriteInput, rejected: Array<{ text: st
     `1. Keep ONLY the facts in the old sales point. Do not add any material, feature, fit, number, name or claim that it does not state. Leaving something out is fine; adding is not.`,
     `2. Start with a 2-3 word header in Title Case, then a colon and a space, then the benefit. Example: "Relaxed Fit: Loose through the leg for easy movement"`,
     `3. At most 150 characters in total, counting spaces. Do not end with a full stop or other punctuation.`,
-    `4. Remove fabric percentages (e.g. "60% cotton") and care instructions (washing, drying, ironing, bleach) completely.`,
+    `4. Remove fabric percentages (e.g. "60% cotton", "100 percent cotton") and care instructions (washing, drying, ironing, bleach) completely.`,
     `5. No words in ALL CAPS for emphasis (abbreviations like USA or XL, and the brand, are fine). No promotional words: premium, best, perfect, exclusive, guaranteed. No price, sale, shipping, returns, refund or warranty claims.`,
     `6. Plain text only: no emojis, quotes, symbols or HTML.`,
     ``,

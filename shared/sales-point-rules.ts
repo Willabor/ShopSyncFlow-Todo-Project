@@ -10,7 +10,8 @@
  *   3. No ALL CAPS for emphasis (abbreviations such as USA or XL are fine).
  *   4. No promotional words (premium, guaranteed, exclusive, best, perfect),
  *      no price, shipping, returns or guarantee claims.
- *   5. No fabric percentage and no care instructions (Amazon has own fields).
+ *   5. No fabric percentage ("60%" or spelled out, "100 percent") and no care
+ *      instructions (Amazon has own fields).
  * Google disapproves products whose highlights use caps for emphasis or
  * promotional text, which is why rules 3-4 are hard rules, not style advice.
  */
@@ -38,7 +39,8 @@ const SIZE_TOKEN = /^X{1,5}[SL]?$/;
 const PROMO = /\b(premium|guarantee[sd]?|guaranteeing|exclusive(ly)?|best|perfect(ly)?)\b/i;
 // Policy claims only: "returns to 90s roots" is fine, "free returns" is not
 const COMMERCE = /(\$\s?\d|\bprices?\b|\bshipping\b|\bships (free|fast|today|in)\b|\b(free|easy|hassle[- ]free|\d+[- ]day) returns?\b|\breturn policy\b|\breturnable\b|\brefunds?\b|\bwarrant(y|ies)\b|\bon sale\b|\bsale price\b|\bdiscount)/i;
-const FABRIC_PCT = /\d{1,3}(\.\d+)?\s?%/;
+// "60%", "60 %", and spelled out: "100 Percent Cotton", "60 per cent", "one hundred percent"
+const FABRIC_PCT = /(\d{1,3}(\.\d+)?\s?(%|-?\s?per\s?cent\b)|\bhundred[\s-]per\s?cent\b)/i;
 // Care instructions only: "Iron Maiden artwork" is fine, "cool iron" is not
 const CARE = /(machine[- ]wash|hand[- ]wash|tumble[- ]dry|dry[- ]clean|wash cold|line dry|do not bleach|non-chlorine bleach|do not iron|(warm|cool|low|hot) iron|iron on (low|medium|high)|iron inside out)/i;
 // Header words: Title Case ("Comfortable"), short abbreviations ("NFL"),
