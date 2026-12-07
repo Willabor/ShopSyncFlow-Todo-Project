@@ -37,6 +37,8 @@ services:
       # OpenRouter fallback AI
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
       - OPENROUTER_DEFAULT_MODEL=${OPENROUTER_DEFAULT_MODEL:-moonshotai/kimi-k2.5}
+      - OPENAI_BACKUP_API_KEY=${OPENAI_BACKUP_API_KEY}
+      - OPENAI_BACKUP_MODEL=${OPENAI_BACKUP_MODEL:-gpt-6-luna}
       # Email Configuration (SMTP)
       - SMTP_HOST=${SMTP_HOST:-smtp.gmail.com}
       - SMTP_PORT=${SMTP_PORT:-587}
