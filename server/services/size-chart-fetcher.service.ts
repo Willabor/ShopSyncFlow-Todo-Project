@@ -287,14 +287,14 @@ If no size charts found, return:
       aiText = result.response.text().trim();
       console.log(`🤖 Gemini response received: ${aiText.length} characters`);
     } catch (geminiErr: any) {
-      // Check if Gemini quota exhausted - try OpenRouter fallback
-      const { isGeminiQuotaError, callOpenRouterText } = await import('../utils/openrouter-fallback');
-      if (isGeminiQuotaError(geminiErr) && process.env.OPENROUTER_API_KEY) {
-        console.log('🔄 Gemini quota exceeded, using OpenRouter for Layer 3 AI extraction...');
-        aiText = await callOpenRouterText(prompt, 8192);
-        if (!aiText) throw new Error('OpenRouter returned empty response for size chart extraction');
+      // Check if Gemini quota exhausted - try OpenAI backup
+      const { isGeminiQuotaError, callBackupText, isBackupConfigured } = await import('../utils/ai-backup');
+      if (isGeminiQuotaError(geminiErr) && isBackupConfigured()) {
+        console.log('🔄 Gemini quota exceeded, using the OpenAI backup for Layer 3 AI extraction...');
+        aiText = await callBackupText(prompt, 8192);
+        if (!aiText) throw new Error('The OpenAI backup returned an empty response for size chart extraction');
         aiText = aiText.trim();
-        console.log(`🤖 OpenRouter response received: ${aiText.length} characters`);
+        console.log(`🤖 OpenAI backup response received: ${aiText.length} characters`);
       } else {
         throw geminiErr;
       }

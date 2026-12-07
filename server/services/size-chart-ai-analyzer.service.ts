@@ -8,7 +8,8 @@
 import fs from 'fs';
 import path from 'path';
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import { geminiModel, openRouterGeminiModel } from './ai/gemini-model.js';
+import { geminiModel } from './ai/gemini-model.js';
+import { callBackupVision, isBackupConfigured } from '../utils/ai-backup.js';
 
 // ============================================================================
 // Types
@@ -70,7 +71,7 @@ export async function analyzeSizeChartImage(
     // 3. Build the prompt
     const prompt = buildAnalysisPrompt(category);
 
-    // 4. Try Gemini first, fall back to OpenRouter if quota exhausted
+    // 4. Try Gemini first, fall back to the OpenAI backup if quota exhausted
     let text: string | undefined;
 
     const geminiKey = process.env.GEMINI_API_KEY;
@@ -101,62 +102,34 @@ export async function analyzeSizeChartImage(
           return { success: false, error: `AI analysis failed: ${geminiError}` };
         }
 
-        console.log(`[AI Analyzer] Gemini quota exceeded, trying OpenRouter fallback...`);
+        console.log(`[AI Analyzer] Gemini quota exceeded, trying the OpenAI backup...`);
       }
     }
 
-    // 5. OpenRouter vision fallback
+    // 5. OpenAI vision backup (server/utils/ai-backup.ts)
     if (!text) {
-      const openRouterKey = process.env.OPENROUTER_API_KEY;
-      if (!openRouterKey) {
+      if (!isBackupConfigured()) {
         return {
           success: false,
           error: geminiError
-            ? `Gemini quota exceeded and no OpenRouter fallback configured. Set OPENROUTER_API_KEY.`
-            : 'No AI service configured. Set GEMINI_API_KEY or OPENROUTER_API_KEY.'
+            ? `Gemini quota exceeded and no OpenAI backup configured. Set OPENAI_BACKUP_API_KEY.`
+            : 'No AI service configured. Set GEMINI_API_KEY or OPENAI_BACKUP_API_KEY.'
         };
       }
 
-      console.log('[AI Analyzer] Sending request to OpenRouter Vision API...');
-
-      const openRouterResponse = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${openRouterKey}`,
-          'HTTP-Referer': 'https://tasks.nexusdenim.com',
-          'X-Title': 'ShopSyncFlow',
-        },
-        body: JSON.stringify({
-          model: openRouterGeminiModel(),
-          max_tokens: 8192,
-          messages: [{
-            role: 'user',
-            content: [
-              { type: 'image_url', image_url: { url: `data:${mimeType};base64,${imageBase64}` } },
-              { type: 'text', text: prompt }
-            ]
-          }]
-        }),
-      });
-
-      if (!openRouterResponse.ok) {
-        const errData = await openRouterResponse.json().catch(() => ({}));
-        return {
-          success: false,
-          error: `OpenRouter Vision API error: ${errData.error?.message || openRouterResponse.status}`
-        };
+      console.log('[AI Analyzer] Sending request to the OpenAI vision backup...');
+      try {
+        text = await callBackupVision(imageBase64, mimeType, prompt, 8192);
+      } catch (backupErr: any) {
+        return { success: false, error: backupErr?.message || 'OpenAI vision backup failed' };
       }
-
-      const orData = await openRouterResponse.json();
-      text = orData.choices?.[0]?.message?.content || '';
 
       if (!text) {
-        console.warn('[AI Analyzer] OpenRouter returned empty content');
-        return { success: false, error: 'OpenRouter Vision returned empty response' };
+        console.warn('[AI Analyzer] OpenAI backup returned empty content');
+        return { success: false, error: 'OpenAI vision backup returned an empty response' };
       }
 
-      console.log(`[AI Analyzer] Received response from OpenRouter (${text.length} chars)`);
+      console.log(`[AI Analyzer] Received response from the OpenAI backup (${text.length} chars)`);
     }
 
     console.log('[AI Analyzer] Response length:', text.length, 'characters');

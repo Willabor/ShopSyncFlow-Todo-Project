@@ -143,7 +143,7 @@ async function recommendCategoryWithAI(
     return createFallbackRecommendation(hierarchicalType, databaseMatches);
   }
 
-  // Declared outside try so the OpenRouter fallback in catch can reuse it
+  // Declared outside try so the OpenAI backup in catch can reuse it
   let prompt = '';
 
   try {
@@ -223,16 +223,16 @@ Remember:
   } catch (error: any) {
     console.error('Error getting AI recommendation:', error.message);
 
-    // Try OpenRouter fallback before falling back to pattern-based
+    // Try OpenAI backup before falling back to pattern-based
     try {
-      const { isGeminiQuotaError, callOpenRouterText } = await import('../utils/openrouter-fallback');
-      if (isGeminiQuotaError(error) && process.env.OPENROUTER_API_KEY) {
-        console.log('🔄 Trying OpenRouter for category recommendation...');
-        const text = await callOpenRouterText(prompt, 1000);
+      const { isGeminiQuotaError, callBackupText, isBackupConfigured } = await import('../utils/ai-backup');
+      if (isGeminiQuotaError(error) && isBackupConfigured()) {
+        console.log('🔄 Trying the OpenAI backup for category recommendation...');
+        const text = await callBackupText(prompt, 1000);
         const jsonMatch = text.match(/```json\s*([\s\S]*?)\s*```/) || text.match(/\{[\s\S]*\}/);
         if (jsonMatch) {
           const aiResponse = JSON.parse(jsonMatch[1] || jsonMatch[0]);
-          console.log('✓ OpenRouter category recommendation:', aiResponse.productType);
+          console.log('✓ OpenAI backup category recommendation:', aiResponse.productType);
           return {
             categoryId: aiResponse.categoryId || null,
             categoryGid: databaseMatches.find(m => m.id === aiResponse.categoryId)?.gid || null,
@@ -248,7 +248,7 @@ Remember:
         }
       }
     } catch (orErr) {
-      console.error('OpenRouter category fallback also failed:', orErr);
+      console.error('OpenAI backup for category also failed:', orErr);
     }
 
     return createFallbackRecommendation(hierarchicalType, databaseMatches);
