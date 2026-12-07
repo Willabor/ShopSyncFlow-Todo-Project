@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { checkSalesPoint, fillerProblems, salesPointLength, SALES_POINT_MAX_CHARS } from '../../shared/sales-point-rules';
+import { checkSalesPoint, fillerProblems, BRAND_CAPS_KEEP, salesPointLength, SALES_POINT_MAX_CHARS } from '../../shared/sales-point-rules';
 
 const ok = (t: string, allowed: string[] = []) => checkSalesPoint(t, allowed);
 
@@ -24,6 +24,17 @@ describe('sales-point rules (#22, approved plan steps 1-3)', () => {
     expect(ok('Fit: Relaxed through the hip.').ok).toBe(false); // one word
     expect(ok('Comfortable Fit - Relaxed through the hip.').ok).toBe(false); // dash, not colon
     expect(ok('Fit for Everyday: Relaxed through the hip.').ok).toBe(true);
+  });
+
+  it('rule 3: the brand/model-code keep-list (101 tokens from the rewrite load) is not emphasis', () => {
+    expect(BRAND_CAPS_KEEP).toHaveLength(101);
+    expect(ok('Wingspan Graphic: Signature SYIP Wingspan graphic').ok).toBe(true);
+    expect(ok('Crown Shape: New Era 9FIFTY in wool with a high crown').ok).toBe(true);
+    expect(ok('Repair Patch: RIP&REPAIR patch on the chest').ok).toBe(true);
+    expect(ok('Team Logo: LACOSTE crocodile on the chest').ok).toBe(true);
+    // words that are not on the list still count
+    expect(ok('Bold Look: An AMAZING tee').problems).toContain('ALL CAPS words: AMAZING');
+    expect(ok('Team Pride: Classic BLACK cap').problems).toContain('ALL CAPS words: BLACK');
   });
 
   it('rule 3: no ALL CAPS for emphasis; abbreviations and the brand are fine', () => {

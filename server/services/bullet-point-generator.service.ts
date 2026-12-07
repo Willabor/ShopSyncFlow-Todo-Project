@@ -212,7 +212,7 @@ ${keep}${fix}
 HARD RULES (a bullet that breaks any rule is rejected):
 1. MAXIMUM ${SALES_POINT_MAX_CHARS} characters per bullet, counting spaces. Aim for 100-140.
 2. Start with a 2-3 word header in Title Case, then a colon and a space, then the benefit. Example: "Comfortable Fit: ..."
-3. Never write words in ALL CAPS. Only real abbreviations (USA, XL, NFL) may be capitals.
+3. Never write words in ALL CAPS. Only real abbreviations (USA, XL, NFL) and brand names or model codes written that way in the title (e.g. 9FIFTY, SYIP) may be capitals.
 4. No promotional words: premium, guaranteed, exclusive, best, perfect. No price, sale, shipping, returns, refund or guarantee claims.
 5. No fabric percentages (e.g. "60% cotton", "100 percent cotton") and no care instructions (washing, drying, ironing).
 6. Do not repeat the full product title inside the bullet. Use the space for the benefit.

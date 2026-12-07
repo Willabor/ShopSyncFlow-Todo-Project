@@ -16,27 +16,27 @@ function run(csv: string): string[][] {
 }
 
 describe("check-sales-points CLI: allowed_caps column", () => {
-  const text = "DMX Tribute Tee: This black tee honors the late DMX with an expressive graphic";
+  const text = "NAS Tribute Tee: This black tee honors the late NAS with an expressive graphic";
 
   it("without allowed_caps, an artist name in capitals fails", () => {
     const [, row] = run(`product_id,key,vendor,text\n1,1,Nexus Clothing,"${text}"\n`);
     expect(row[3]).toBe("no");
-    expect(row[4]).toContain("ALL CAPS words: DMX");
+    expect(row[4]).toContain("ALL CAPS words: NAS");
   });
 
   it("allowed_caps exempts exactly the listed capitals words, shown in the output", () => {
-    const [header, row] = run(`product_id,key,vendor,text,allowed_caps\n1,1,Nexus Clothing,"${text}",DMX\n`);
+    const [header, row] = run(`product_id,key,vendor,text,allowed_caps\n1,1,Nexus Clothing,"${text}",NAS\n`);
     expect(header).toContain("allowed_caps");
     expect(row[3]).toBe("yes");
-    expect(row[7]).toBe("DMX");
+    expect(row[7]).toBe("NAS");
   });
 
   it("does not exempt anything else (other caps, promo words) and rejects non-capitals entries", () => {
-    const [, a] = run(`product_id,key,text,allowed_caps\n1,1,"Tribute Tee: The BEST tribute to DMX",DMX\n`);
+    const [, a] = run(`product_id,key,text,allowed_caps\n1,1,"Tribute Tee: The BEST tribute to NAS",NAS\n`);
     expect(a[3]).toBe("no");
     expect(a[4]).toContain("ALL CAPS words: BEST");
     expect(a[4]).toContain('promotional word: "BEST"');
-    const [, b] = run(`product_id,key,text,allowed_caps\n1,1,"Tribute Tee: A tribute to DMX","DMX, premium"\n`);
+    const [, b] = run(`product_id,key,text,allowed_caps\n1,1,"Tribute Tee: A tribute to NAS","NAS, premium"\n`);
     expect(b[3]).toBe("no");
     expect(b[4]).toContain("allowed_caps input error: not a capitals word: premium");
   });

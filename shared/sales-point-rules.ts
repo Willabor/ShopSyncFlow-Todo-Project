@@ -33,6 +33,27 @@ const ALLOWED_CAPS = new Set([
   "ID", "II", "III", "IV", "TM",
 ]);
 
+/**
+ * Brand names, acronyms and model codes that are written in capitals: the keep
+ * list the rewrite load used (Speedy 2026-12-06, allowed_caps_keep.txt, 101
+ * tokens, sha256 eb96d494ddb61fbc…). Colours, garment words, plain English and
+ * team/city names were struck from it as emphasis risks.
+ */
+export const BRAND_CAPS_KEEP: readonly string[] = [
+  "59FIFTY", "9FIFTY", "9FORTY", "39THIRTY", "EPTM", "KDNK", "KNDK", "GIII", "G-III", "LACOSTE", "SYIP",
+  "THRDS", "THRT", "NFL", "NFL24", "MLB", "MLB24", "MLB25", "NBA", "NHL", "RIP&REPAIR", "BAWS", "REASON",
+  "DLXSV", "DLXS", "DNA", "PSD", "XOXO", "YISM", "BLM", "BMR", "PKWY", "FILA", "GOAT", "LMB", "VIP", "KAPPA",
+  "AND1", "OTC", "ONF18", "ONF19", "TRNG", "ASGW", "THC", "GCP", "ICNY", "8DSTRKT", "MEXDIA", "ATS", "GLTW",
+  "NEYYAN", "JFK", "WSC", "HUF", "CRSP", "DGK", "BDU", "LSU", "2TONE", "49ERS", "DMX", "TZMA", "BKYS",
+  "CINRED", "BKR", "APEX", "COOP", "UNC", "RJV", "LSB", "PRPS", "XLIX", "ATL", "SF-P", "FTC", "MAB", "NEO",
+  "AOP", "FLC", "NYC", "GLBMSV", "RBDG", "HOUAST", "AOROSES", "CLM", "DBD", "PITPIR", "CHW", "BTS-25", "OMG",
+  "FYPM", "P.O.P", "MVP", "TPH", "WDC", "RMX", "SAF49E", "HWT", "DTF", "STMNT", "USA",
+];
+
+/** "RIP&REPAIR" -> RIP, REPAIR: the caps check looks at single words. */
+const capsParts = (w: string) => w.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+for (const t of BRAND_CAPS_KEEP) for (const p of [t.toUpperCase(), ...capsParts(t)]) ALLOWED_CAPS.add(p);
+
 /** Size tokens such as XXL, XXX (as in "XXX-Large"), XXXXL. */
 const SIZE_TOKEN = /^X{1,5}[SL]?$/;
 
