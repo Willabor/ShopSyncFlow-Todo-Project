@@ -67,6 +67,7 @@ describe('bullet point generator (#22)', () => {
     expect(p).toContain('MAXIMUM 150 characters');
     expect(p).toContain('Title Case');
     expect(p).not.toMatch(/HEADER IN ALL CAPS|power words|30-day|SATISFACTION GUARANTEED -/);
+    expect(p).toContain('"100 percent cotton"');
   });
 
   it('rejects filler: a header that is only the brand, or "Authentic [brand] streetwear"', async () => {
