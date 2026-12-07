@@ -9,7 +9,8 @@ vi.hoisted(() => {
   process.env.SHOPIFY_STORE_URL = "https://example.myshopify.com";
   process.env.SHOPIFY_ACCESS_TOKEN = "shpat_test_NOT_A_REAL_TOKEN";
 });
-vi.mock("../storage", () => ({ storage: {} }));
+const { updateProductVariant } = vi.hoisted(() => ({ updateProductVariant: vi.fn() }));
+vi.mock("../storage", () => ({ storage: { updateProductVariant } }));
 vi.mock("../db", () => ({ db: {}, pool: {} }));
 
 import {
@@ -95,5 +96,18 @@ describe("QB value reaches the Shopify payload in small x", () => {
     const options = [{ name: "Color", position: 1, values: ["Blue"] }, { name: "Size", position: 2, values: ["34W X 32L", "30W X 32L"] }];
     expect(service.buildVariantsFromDatabase(variants, options).map((v: any) => v.option2)).toEqual(["30W x 32L", "34W x 32L"]);
     expect(service.buildOptionsFromDatabase(options)[1].values).toEqual(["30W x 32L", "34W x 32L"]);
+  });
+});
+
+describe("pairing app variants with Shopify variants (shopify-publish.service saveShopifyVariantIds)", () => {
+  it("a stale capital-X app row pairs with the store's small-x variant", async () => {
+    updateProductVariant.mockClear();
+    const service = new ShopifyPublishService() as any;
+    await service.saveShopifyVariantIds(
+      [{ id: "local-1", option1: "Blue", option2: "34W X 32L", option3: null }],
+      [{ id: 111, sku: null, option1: "Blue", option2: "30W x 32L", option3: null }, { id: 222, sku: null, option1: "Blue", option2: "34W x 32L", option3: null }],
+    );
+    expect(updateProductVariant).toHaveBeenCalledTimes(1);
+    expect(updateProductVariant).toHaveBeenCalledWith("local-1", { shopifyVariantId: "222" });
   });
 });
