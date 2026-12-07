@@ -6,7 +6,8 @@
  *
  * Features:
  * - 5 textarea inputs always visible
- * - Warning at 200 chars, error at 250 chars
+ * - Max 150 characters (Google product highlight limit), warning at 140
+ * - Shows which sales-point rule a bullet breaks (#22, shared/sales-point-rules.ts)
  * - "Generate with AI" button
  * - Badge showing filled count
  */
@@ -17,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { checkSalesPoint, salesPointLength, SALES_POINT_MAX_CHARS } from "@shared/sales-point-rules";
 import {
   Sparkles,
   Loader2,
@@ -36,9 +38,11 @@ export interface BulletPointEditorProps {
   onGenerateAI?: () => Promise<void>;
   /** Is AI generation in progress */
   isGenerating?: boolean;
-  /** Maximum characters per bullet point (default 250) */
+  /** Brand name: its words may appear in capitals without counting as ALL CAPS emphasis */
+  vendor?: string;
+  /** Maximum characters per bullet point (default 150, Google's product_highlight limit) */
   maxChars?: number;
-  /** Warning threshold for characters (default 200) */
+  /** Warning threshold for characters (default 140) */
   warnChars?: number;
   /** Disabled state */
   disabled?: boolean;
@@ -50,14 +54,15 @@ export interface BulletPointEditorProps {
 function getBulletStatus(
   text: string,
   maxChars: number,
-  warnChars: number
+  warnChars: number,
+  allowedCaps: readonly string[] = []
 ): {
   status: "valid" | "warning" | "error" | "empty";
   message: string;
   color: string;
   borderColor: string;
 } {
-  const length = text.length;
+  const length = salesPointLength(text);
 
   if (length === 0) {
     return {
@@ -72,6 +77,17 @@ function getBulletStatus(
     return {
       status: "error",
       message: `${length - maxChars} over limit`,
+      color: "text-red-600 dark:text-red-400",
+      borderColor: "border-red-500 focus-visible:ring-red-500",
+    };
+  }
+
+  // Style rules (Title Case header, no ALL CAPS, no promo/claims, no fabric % or care)
+  const ruleProblems = checkSalesPoint(text, allowedCaps).problems.filter((p) => !p.startsWith("too long"));
+  if (ruleProblems.length > 0) {
+    return {
+      status: "error",
+      message: ruleProblems.join("; "),
       color: "text-red-600 dark:text-red-400",
       borderColor: "border-red-500 focus-visible:ring-red-500",
     };
@@ -125,10 +141,12 @@ export function BulletPointEditor({
   focusKeyword,
   onGenerateAI,
   isGenerating = false,
-  maxChars = 250,
-  warnChars = 200,
+  maxChars = SALES_POINT_MAX_CHARS,
+  warnChars = 140,
   disabled = false,
+  vendor,
 }: BulletPointEditorProps) {
+  const allowedCaps = vendor ? [vendor] : [];
   // Always ensure we have exactly 5 bullet points
   const bullets: string[] = [];
   for (let i = 0; i < 5; i++) {
@@ -139,10 +157,9 @@ export function BulletPointEditor({
   const filledCount = bullets.filter((b) => b && b.trim().length > 0).length;
 
   // Check for any errors
-  const hasErrors = bullets.some((b) => b.length > maxChars);
-  const hasWarnings = bullets.some(
-    (b) => b.length > warnChars && b.length <= maxChars
-  );
+  const statuses = bullets.map((b) => getBulletStatus(b, maxChars, warnChars, allowedCaps));
+  const hasErrors = statuses.some((st) => st.status === "error");
+  const hasWarnings = !hasErrors && statuses.some((st) => st.status === "warning" && st.message !== "Too short");
 
   // Update a single bullet point
   const updateBullet = useCallback(
@@ -204,7 +221,7 @@ export function BulletPointEditor({
       {/* All 5 Bullet Points */}
       <div className="space-y-3">
         {bullets.map((bulletText, index) => {
-          const bulletStatus = getBulletStatus(bulletText, maxChars, warnChars);
+          const bulletStatus = statuses[index];
 
           return (
             <div key={index} className="space-y-1">
@@ -220,7 +237,7 @@ export function BulletPointEditor({
                   className={cn("text-xs font-medium", bulletStatus.color)}
                   title={bulletStatus.message}
                 >
-                  {bulletText.length}/{maxChars}
+                  {salesPointLength(bulletText)}/{maxChars}
                 </span>
               </div>
               <Textarea
@@ -250,7 +267,7 @@ export function BulletPointEditor({
           )}
         >
           {hasErrors
-            ? "Some bullet points exceed the 250 character limit. Please shorten them."
+            ? `Some bullet points break the sales-point rules (max ${maxChars} characters, Title Case header and colon, no ALL CAPS, no promotional words or claims, no fabric % or care). Hover the counter to see why.`
             : "Some bullet points are approaching the character limit."}
         </div>
       )}
@@ -263,11 +280,11 @@ export function BulletPointEditor({
  */
 function getPlaceholder(index: number): string {
   const placeholders = [
-    "PREMIUM QUALITY - Crafted from high-quality materials ensuring long-lasting durability and comfort.",
-    "PERFECT FIT - True-to-size design with modern cut flatters all body types.",
-    "EASY CARE - Machine washable and maintains shape wash after wash.",
-    "VERSATILE STYLE - Pairs effortlessly with any outfit for any occasion.",
-    "SATISFACTION GUARANTEED - Backed by our hassle-free return policy.",
+    "Comfortable Fit: Relaxed through the hip with stretch fabric that moves with you all day",
+    "Clean Finish: Tonal stitching keeps the look sharp after many wears",
+    "Easy Styling: Pairs with sneakers or boots for a look that works day to night",
+    "Everyday Comfort: Soft hand feel that stays comfortable from morning to night",
+    "Practical Details: Two front pockets and a secure back pocket for daily carry",
   ];
   return placeholders[index] || "Enter bullet point...";
 }

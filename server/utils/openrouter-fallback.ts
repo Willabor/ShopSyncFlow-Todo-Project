@@ -5,6 +5,8 @@
  * Used across all AI services as a consistent fallback mechanism.
  */
 
+import { openRouterGeminiModel } from '../services/ai/gemini-model.js';
+
 /**
  * Check if an error is a Gemini quota/rate-limit/overload error
  */
@@ -16,14 +18,13 @@ export function isGeminiQuotaError(error: any): boolean {
 }
 
 /**
- * Default model for OpenRouter text fallback.
- * Using google/gemini-2.5-flash - fast, reliable, non-thinking model.
- * (The old slug google/gemini-2.0-flash-001 was removed from OpenRouter and
- * returned 404, silently breaking every fallback that used this util.)
+ * Model for the OpenRouter fallbacks: openRouterGeminiModel() = "google/" + the
+ * app's Gemini model setting (GEMINI_DEFAULT_MODEL). Old hard-coded slugs
+ * (google/gemini-2.0-flash-001, then google/gemini-2.5-flash) were removed
+ * from OpenRouter and silently broke every fallback that used them.
  * Avoid "thinking" models (kimi-k2.5, deepseek-r1) as they consume tokens
  * on internal reasoning and often return empty content.
  */
-const DEFAULT_TEXT_MODEL = 'google/gemini-2.5-flash';
 const OPENROUTER_TIMEOUT_MS = 30000; // 30-second timeout
 
 /**
@@ -35,7 +36,7 @@ export async function callOpenRouterText(prompt: string, maxTokens: number = 200
     throw new Error('OpenRouter fallback not configured. Set OPENROUTER_API_KEY in environment.');
   }
 
-  const model = process.env.OPENROUTER_DEFAULT_MODEL || DEFAULT_TEXT_MODEL;
+  const model = openRouterGeminiModel();
   console.log(`[OpenRouter] Calling model=${model}, max_tokens=${maxTokens}`);
 
   const controller = new AbortController();
@@ -88,8 +89,8 @@ export async function callOpenRouterVision(
     throw new Error('OpenRouter fallback not configured. Set OPENROUTER_API_KEY in environment.');
   }
 
-  // Use a vision-capable model via OpenRouter
-  const model = 'google/gemini-2.5-flash';
+  // Same model as the app (vision-capable)
+  const model = openRouterGeminiModel();
 
   const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',

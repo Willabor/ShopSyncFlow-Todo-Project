@@ -9,6 +9,7 @@
  */
 
 import { createHash } from 'crypto';
+import { geminiModel } from './ai/gemini-model.js';
 
 // ============================================================================
 // Types
@@ -209,7 +210,7 @@ async function attemptLayer3AI(websiteUrl: string): Promise<{
 
     const { GoogleGenerativeAI } = await import('@google/generative-ai');
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
+    const model = genAI.getGenerativeModel({ model: geminiModel() });
 
     // Clean and truncate HTML to reduce tokens
     let cleanedHtml = html

@@ -6,19 +6,19 @@ import * as googleTrendsService from "../services/google-trends.service.js";
 import * as googleAdsService from "../services/google-ads-keyword.service.js";
 import * as yoastAnalysisService from "../services/yoast-analysis.service.js";
 import * as bulletPointGenerator from "../services/bullet-point-generator.service.js";
+import { geminiModel, openRouterGeminiModel } from "../services/ai/gemini-model.js";
 
 /**
  * Call OpenRouter API with a prompt (fallback when Gemini is unavailable)
  * Uses OpenAI-compatible API via OpenRouter with Kimi K2.5 model
  */
 /**
- * Default model: google/gemini-2.5-flash (fast, non-thinking).
- * NOTE: the old slug google/gemini-2.0-flash-001 was removed from OpenRouter
- * (returns 404 "No endpoints found"), which broke the fallback entirely.
+ * Model: openRouterGeminiModel() = "google/" + the app's Gemini model setting.
+ * NOTE: hard-coded slugs (google/gemini-2.0-flash-001, google/gemini-2.5-flash)
+ * were removed from OpenRouter ("No endpoints found"), which broke the fallback.
  * Avoid "thinking" models (kimi-k2.5, deepseek-r1) - they consume all tokens
  * on internal reasoning and return empty content.
  */
-const OPENROUTER_DEFAULT_MODEL = 'google/gemini-2.5-flash';
 const OPENROUTER_TIMEOUT_MS = 30000; // 30-second timeout
 
 async function callOpenRouter(prompt: string, maxTokens: number = 2000, modelOverride?: string): Promise<string> {
@@ -27,7 +27,7 @@ async function callOpenRouter(prompt: string, maxTokens: number = 2000, modelOve
     throw new Error('OpenRouter fallback not configured. Set OPENROUTER_API_KEY in environment.');
   }
 
-  const model = modelOverride || process.env.OPENROUTER_DEFAULT_MODEL || OPENROUTER_DEFAULT_MODEL;
+  const model = modelOverride || openRouterGeminiModel();
   console.log(`[OpenRouter] Calling model=${model}, max_tokens=${maxTokens}`);
 
   const controller = new AbortController();
@@ -220,45 +220,6 @@ DESCRIPTION: [description]`;
 }
 
 /**
- * Generate bullet points using OpenRouter
- */
-async function generateBulletPointsWithOpenRouter(params: any): Promise<string[]> {
-  const count = params.count || 5;
-  const prompt = `You are an e-commerce copywriter. Generate exactly ${count} SEO-optimized bullet points for:
-
-Product: ${params.title}
-Description: ${params.description || 'Not available'}
-Focus Keyword: ${params.focusKeyword || 'Not specified'}
-Vendor: ${params.vendor || 'Not specified'}
-
-Requirements:
-- Each bullet point should be 10-20 words
-- Include the focus keyword naturally in at least 2 bullets
-- Focus on benefits, not just features
-- Start each with an action verb or benefit
-
-Return ONLY the bullet points, one per line, starting with a dash (-). No numbering, no explanations.`;
-
-  // kimi-k2.5 is a "thinking" model that uses internal reasoning tokens,
-  // so we need a much higher max_tokens to ensure visible output is produced.
-  // Use 4096 tokens to give the model enough room for thinking + output.
-  const text = await callOpenRouter(prompt, 4096);
-  console.log('[Bullet Points] OpenRouter raw response:', JSON.stringify(text.substring(0, 500)));
-
-  const bulletPoints = text.split('\n')
-    .map((b: string) => b.replace(/^[\d]+[.)]\s*/, '').replace(/^[-•*]\s*/, '').trim())
-    .filter((b: string) => b.length > 5)
-    .slice(0, count);
-
-  if (bulletPoints.length === 0) {
-    throw new Error('OpenRouter returned empty bullet points. Raw response was: ' + (text.substring(0, 200) || '(empty)'));
-  }
-
-  console.log(`[Bullet Points] OpenRouter generated ${bulletPoints.length} bullet points`);
-  return bulletPoints;
-}
-
-/**
  * Generate collection description using OpenRouter
  */
 async function generateCollectionDescriptionWithOpenRouter(params: any): Promise<any> {
@@ -310,7 +271,7 @@ export function registerAiContentRoutes(
   app.get("/api/ai/status", requireAuth, (req: Request, res: Response) => {
     res.json({
       available: geminiService.isGeminiAvailable(),
-      model: "gemini-2.5-flash",
+      model: geminiModel(),
       provider: "Google Gemini"
     });
   });
@@ -758,7 +719,7 @@ Return ONLY the alt text, nothing else. Make it descriptive and include the prod
       });
 
       if (result.success) {
-        res.json({ bulletPoints: result.bulletPoints, provider: 'gemini' });
+        res.json({ bulletPoints: result.bulletPoints, provider: 'gemini', ...(result.warning ? { warning: result.warning } : {}) });
       } else {
         throw new Error(result.error || 'Failed to generate bullet points');
       }
@@ -769,8 +730,15 @@ Return ONLY the alt text, nothing else. Make it descriptive and include the prod
         try {
           verifyOpenRouterFallback('Gemini quota exceeded');
           console.log('🔄 Gemini quota exceeded, using OpenRouter for bullet points...');
-          const bulletPoints = await generateBulletPointsWithOpenRouter(req.body);
-          return res.json({ bulletPoints, provider: 'openrouter', fallback: true });
+          // Same prompt and the same sales-point rules as Gemini (#22)
+          const { title, description, focusKeyword, productType, vendor, tags, existingBulletPoints, count } = req.body;
+          const fallback = await bulletPointGenerator.generateBulletPoints(
+            { title, description, focusKeyword, productType, vendor, tags, existingBulletPoints, count: count || 5 },
+            // kimi-k2.5 is a "thinking" model: it needs room for reasoning tokens plus output
+            (prompt) => callOpenRouter(prompt, 4096)
+          );
+          if (!fallback.success) throw new Error(fallback.error || 'OpenRouter failed to generate bullet points');
+          return res.json({ bulletPoints: fallback.bulletPoints, provider: 'openrouter', fallback: true, ...(fallback.warning ? { warning: fallback.warning } : {}) });
         } catch (fallbackErr: any) {
           return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and OpenRouter failed' });
         }
