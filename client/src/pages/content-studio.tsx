@@ -1860,7 +1860,7 @@ function AIGeneratorPanel({
       setSelectedTitleIndex(null); // Reset selection - user must choose
 
       // Show provider in toast notification
-      const providerLabel = provider === 'claude' ? '🟣 Claude' : '🔵 Gemini';
+      const providerLabel = provider === 'claude' ? '🟣 Claude' : provider === 'openai' ? '🟢 OpenAI (backup)' : '🔵 Gemini';
       const fallbackNote = fallback ? ' (fallback)' : '';
       toast({
         title: `${allTitles.length} Titles Generated via ${providerLabel}${fallbackNote}`,
@@ -1926,7 +1926,7 @@ function AIGeneratorPanel({
         .replace(/\n?\s*```\s*$/g, '')
         .trim() || '';
       setGeneratedDescription(cleanDesc);
-      const providerLabel = provider === 'claude' ? '🟣 Claude' : '🔵 Gemini';
+      const providerLabel = provider === 'claude' ? '🟣 Claude' : provider === 'openai' ? '🟢 OpenAI (backup)' : '🔵 Gemini';
       toast({
         title: `Description Generated via ${providerLabel}`,
         description: "SEO-optimized HTML description ready!",
@@ -1967,7 +1967,7 @@ function AIGeneratorPanel({
     onSuccess: (result) => {
       const { keywords, provider } = result;
       setGeneratedKeywords(keywords);
-      const providerLabel = provider === 'claude' ? '🟣 Claude' : '🔵 Gemini';
+      const providerLabel = provider === 'claude' ? '🟣 Claude' : provider === 'openai' ? '🟢 OpenAI (backup)' : '🔵 Gemini';
       toast({
         title: `Keywords Generated via ${providerLabel}`,
         description: `${keywords.length} SEO keywords ready!`,

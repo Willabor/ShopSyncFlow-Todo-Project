@@ -105,11 +105,11 @@ export async function compareKeywordVariations(
     } catch (error: any) {
       console.error('❌ Gemini AI failed:', error.message);
 
-      // Try OpenRouter fallback before falling back to patterns
-      const { isGeminiQuotaError, callOpenRouterText } = await import('../utils/openrouter-fallback');
-      if (isGeminiQuotaError(error) && process.env.OPENROUTER_API_KEY) {
+      // Try OpenAI backup before falling back to patterns
+      const { isGeminiQuotaError, callBackupText, isBackupConfigured } = await import('../utils/ai-backup');
+      if (isGeminiQuotaError(error) && isBackupConfigured()) {
         try {
-          console.log('🔄 Trying OpenRouter for keyword variations...');
+          console.log('🔄 Trying the OpenAI backup for keyword variations...');
           const prompt = `Generate 8-10 SEO keyword variations for this product. Include brand name variations, generic terms, and long-tail keywords.
 
 Product: ${productName}
@@ -117,15 +117,15 @@ Brand: ${brand || 'Not specified'}
 Category: ${category || 'Not specified'}
 
 Return ONLY the keywords, one per line. No numbering, no explanations.`;
-          const text = await callOpenRouterText(prompt, 500);
+          const text = await callBackupText(prompt, 500);
           variations = text.split('\n').map(k => k.replace(/^[-•*\d.)\s]+/, '').trim()).filter(k => k.length > 2);
           if (variations.length > 0) {
-            console.log(`✓ OpenRouter generated ${variations.length} keyword variations`);
+            console.log(`✓ OpenAI backup generated ${variations.length} keyword variations`);
           } else {
             variations = generateFallbackVariations(productName, brand, category);
           }
         } catch (orErr) {
-          console.error('❌ OpenRouter also failed, using pattern-based variations');
+          console.error('❌ The OpenAI backup also failed, using pattern-based variations');
           variations = generateFallbackVariations(productName, brand, category);
         }
       } else {

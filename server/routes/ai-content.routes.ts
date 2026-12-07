@@ -6,89 +6,20 @@ import * as googleTrendsService from "../services/google-trends.service.js";
 import * as googleAdsService from "../services/google-ads-keyword.service.js";
 import * as yoastAnalysisService from "../services/yoast-analysis.service.js";
 import * as bulletPointGenerator from "../services/bullet-point-generator.service.js";
-import { geminiModel, openRouterGeminiModel } from "../services/ai/gemini-model.js";
+import { geminiModel } from "../services/ai/gemini-model.js";
+import { callBackupText, callBackupVision, isGeminiQuotaError, verifyBackup } from "../utils/ai-backup.js";
 
 /**
- * Call OpenRouter API with a prompt (fallback when Gemini is unavailable)
- * Uses OpenAI-compatible API via OpenRouter with Kimi K2.5 model
+ * Backup AI when Gemini hits a quota / rate limit / overload: OpenAI
+ * (server/utils/ai-backup.ts, model OPENAI_BACKUP_MODEL, default gpt-6-luna,
+ * reasoning_effort none). Gemini stays the main AI.
  */
-/**
- * Model: openRouterGeminiModel() = "google/" + the app's Gemini model setting.
- * NOTE: hard-coded slugs (google/gemini-2.0-flash-001, google/gemini-2.5-flash)
- * were removed from OpenRouter ("No endpoints found"), which broke the fallback.
- * Avoid "thinking" models (kimi-k2.5, deepseek-r1) - they consume all tokens
- * on internal reasoning and return empty content.
- */
-const OPENROUTER_TIMEOUT_MS = 30000; // 30-second timeout
-
-async function callOpenRouter(prompt: string, maxTokens: number = 2000, modelOverride?: string): Promise<string> {
-  const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) {
-    throw new Error('OpenRouter fallback not configured. Set OPENROUTER_API_KEY in environment.');
-  }
-
-  const model = modelOverride || openRouterGeminiModel();
-  console.log(`[OpenRouter] Calling model=${model}, max_tokens=${maxTokens}`);
-
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), OPENROUTER_TIMEOUT_MS);
-
-  try {
-    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
-        'HTTP-Referer': 'https://tasks.nexusdenim.com',
-        'X-Title': 'ShopSyncFlow',
-      },
-      body: JSON.stringify({
-        model,
-        max_tokens: maxTokens,
-        messages: [{ role: 'user', content: prompt }],
-      }),
-      signal: controller.signal,
-    });
-
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(`OpenRouter API error: ${errorData.error?.message || response.status}`);
-    }
-
-    const data = await response.json();
-    const content = data.choices?.[0]?.message?.content || '';
-    if (!content) {
-      console.warn('[OpenRouter] API returned empty content. finish_reason:', data.choices?.[0]?.finish_reason);
-    }
-    return content;
-  } finally {
-    clearTimeout(timeoutId);
-  }
-}
+const callBackup = (prompt: string, maxTokens: number = 2000) => callBackupText(prompt, maxTokens);
 
 /**
- * Check if an error is a Gemini quota/rate-limit/overload error
+ * Generate product titles with the OpenAI backup (when Gemini is overloaded)
  */
-function isGeminiQuotaError(error: any): boolean {
-  const msg = error?.message || '';
-  return msg.includes('429') || msg.includes('quota') || msg.includes('RESOURCE_EXHAUSTED') ||
-    msg.includes('Daily Limit') || msg.includes('503') || msg.includes('overloaded') ||
-    msg === 'GEMINI_TIMEOUT';
-}
-
-/**
- * Verify OpenRouter is configured for fallback
- */
-function verifyOpenRouterFallback(reason: string): void {
-  if (!process.env.OPENROUTER_API_KEY) {
-    throw new Error(`${reason} and no OpenRouter fallback configured. Set OPENROUTER_API_KEY in environment.`);
-  }
-}
-
-/**
- * Generate product titles using OpenRouter (fallback when Gemini is overloaded)
- */
-async function generateTitlesWithOpenRouter(params: any): Promise<string[]> {
+async function generateTitlesWithBackup(params: any): Promise<string[]> {
   const gender = params.googleCategory?.gender || params.gender || 'Unisex';
   const genderFormatted = gender === 'Men' ? "Men's" : gender === 'Women' ? "Women's" : "Unisex";
 
@@ -111,7 +42,7 @@ Requirements:
 
 Format: Return ONLY 5 titles, numbered 1-5, one per line. No explanations.`;
 
-  const text = await callOpenRouter(prompt, 500);
+  const text = await callBackup(prompt, 500);
 
   const titles = text
     .split('\n')
@@ -120,16 +51,16 @@ Format: Return ONLY 5 titles, numbered 1-5, one per line. No explanations.`;
     .slice(0, 5);
 
   if (titles.length === 0) {
-    throw new Error('OpenRouter returned no valid titles');
+    throw new Error('The OpenAI backup returned no valid titles');
   }
 
   return titles;
 }
 
 /**
- * Generate product description using OpenRouter
+ * Generate product description with the OpenAI backup
  */
-async function generateDescriptionWithOpenRouter(params: any): Promise<string> {
+async function generateDescriptionWithBackup(params: any): Promise<string> {
   const prompt = `You are an expert e-commerce copywriter. Write a compelling product description in HTML format.
 
 Product: ${params.productName || params.title || 'Unknown Product'}
@@ -159,16 +90,16 @@ Requirements:
 
 Write the description now:`;
 
-  let description = await callOpenRouter(prompt, 2000);
+  let description = await callBackup(prompt, 2000);
   // Remove ALL markdown code fences (```html, ```HTML, ```, etc.) — aggressive strip
   description = description.replace(/^\s*```\w*\s*\n?/i, '').replace(/\n?\s*```\s*$/g, '').trim();
   return description;
 }
 
 /**
- * Generate keywords using OpenRouter
+ * Generate keywords with the OpenAI backup
  */
-async function generateKeywordsWithOpenRouter(params: any): Promise<string[]> {
+async function generateKeywordsWithBackup(params: any): Promise<string[]> {
   const prompt = `You are an SEO expert for e-commerce. Generate 5 optimal SEO keywords/tags for:
 
 Product: ${params.productName || params.title}
@@ -178,14 +109,14 @@ Color: ${params.color || 'Not specified'}
 
 Return ONLY 5 keywords, one per line. No numbering, no explanations. Each keyword should be 1-3 words.`;
 
-  const text = await callOpenRouter(prompt, 300);
+  const text = await callBackup(prompt, 300);
   return text.split('\n').map((k: string) => k.trim()).filter((k: string) => k.length > 0).slice(0, 5);
 }
 
 /**
- * Generate meta tags using OpenRouter
+ * Generate meta tags with the OpenAI backup
  */
-async function generateMetaWithOpenRouter(params: any): Promise<any> {
+async function generateMetaWithBackup(params: any): Promise<any> {
   const prompt = `You are an SEO expert. Generate meta tags for this product:
 
 Product: ${params.productName || params.title}
@@ -206,7 +137,7 @@ TITLES:
 5. [title]
 DESCRIPTION: [description]`;
 
-  const text = await callOpenRouter(prompt, 500);
+  const text = await callBackup(prompt, 500);
 
   const titles = text.split('\n')
     .filter((line: string) => /^\d\./.test(line.trim()))
@@ -220,9 +151,9 @@ DESCRIPTION: [description]`;
 }
 
 /**
- * Generate collection description using OpenRouter
+ * Generate collection description with the OpenAI backup
  */
-async function generateCollectionDescriptionWithOpenRouter(params: any): Promise<any> {
+async function generateCollectionDescriptionWithBackup(params: any): Promise<any> {
   const prompt = `You are an SEO expert for e-commerce. Generate content for this product collection:
 
 Collection: ${params.collectionName}
@@ -241,7 +172,7 @@ DESCRIPTION: [description in HTML]
 META_TITLE: [meta title]
 META_DESCRIPTION: [meta description]`;
 
-  const text = await callOpenRouter(prompt, 500);
+  const text = await callBackup(prompt, 500);
 
   const descMatch = text.match(/DESCRIPTION:\s*(.+?)(?=META_TITLE:|$)/is);
   const titleMatch = text.match(/META_TITLE:\s*(.+)/i);
@@ -276,7 +207,7 @@ export function registerAiContentRoutes(
     });
   });
 
-  // Generate product titles (5 variations) - with OpenRouter fallback and timeout
+  // Generate product titles (5 variations) - with the OpenAI backup and timeout
   app.post("/api/ai/generate-titles", requireAuth, requireRole(["SuperAdmin", "WarehouseManager", "Editor"]), async (req: Request, res: Response) => {
     const tenantId = getTenantId(req);
     const GEMINI_TIMEOUT_MS = 45000;
@@ -297,13 +228,13 @@ export function registerAiContentRoutes(
       if (isGeminiQuotaError(error)) {
         try {
           const reason = error.message === 'GEMINI_TIMEOUT' ? 'Gemini timed out (>45s)' : 'Gemini quota exceeded';
-          console.log(`🔄 ${reason}, attempting OpenRouter fallback for titles...`);
-          verifyOpenRouterFallback(reason);
-          const titles = await generateTitlesWithOpenRouter(req.body);
-          return res.json({ titles, provider: 'openrouter', fallback: true });
+          console.log(`🔄 ${reason}, attempting the OpenAI backup for titles...`);
+          verifyBackup(reason);
+          const titles = await generateTitlesWithBackup(req.body);
+          return res.json({ titles, provider: 'openai', fallback: true });
         } catch (fallbackErr: any) {
-          console.error('OpenRouter fallback also failed:', fallbackErr.message);
-          return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and OpenRouter failed' });
+          console.error('OpenAI backup also failed:', fallbackErr.message);
+          return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and the OpenAI backup failed' });
         }
       }
 
@@ -493,13 +424,13 @@ export function registerAiContentRoutes(
       if (isGeminiQuotaError(error)) {
         try {
           const reason = error.message?.includes('429') || error.message?.includes('quota') ? 'Gemini quota exceeded' : 'Gemini unavailable';
-          console.log(`🔄 ${reason}, attempting OpenRouter fallback for description...`);
-          verifyOpenRouterFallback(reason);
-          const description = await generateDescriptionWithOpenRouter({ ...req.body, brandData, sizeData });
-          return res.json({ description, provider: 'openrouter', fallback: true });
+          console.log(`🔄 ${reason}, attempting the OpenAI backup for description...`);
+          verifyBackup(reason);
+          const description = await generateDescriptionWithBackup({ ...req.body, brandData, sizeData });
+          return res.json({ description, provider: 'openai', fallback: true });
         } catch (fallbackErr: any) {
-          console.error('OpenRouter description fallback failed:', fallbackErr.message);
-          return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and OpenRouter failed' });
+          console.error('OpenAI backup description failed:', fallbackErr.message);
+          return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and the OpenAI backup failed' });
         }
       }
 
@@ -540,12 +471,12 @@ export function registerAiContentRoutes(
 
       if (isGeminiQuotaError(error)) {
         try {
-          verifyOpenRouterFallback('Gemini quota exceeded');
-          console.log('🔄 Gemini quota exceeded, using OpenRouter for collection description...');
-          const result = await generateCollectionDescriptionWithOpenRouter(req.body);
-          return res.json({ ...result, provider: 'openrouter', fallback: true });
+          verifyBackup('Gemini quota exceeded');
+          console.log('🔄 Gemini quota exceeded, using the OpenAI backup for collection description...');
+          const result = await generateCollectionDescriptionWithBackup(req.body);
+          return res.json({ ...result, provider: 'openai', fallback: true });
         } catch (fallbackErr: any) {
-          return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and OpenRouter failed' });
+          return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and the OpenAI backup failed' });
         }
       }
 
@@ -564,12 +495,12 @@ export function registerAiContentRoutes(
 
       if (isGeminiQuotaError(error)) {
         try {
-          verifyOpenRouterFallback('Gemini quota exceeded');
-          console.log('🔄 Gemini quota exceeded, using OpenRouter for keywords...');
-          const keywords = await generateKeywordsWithOpenRouter(req.body);
-          return res.json({ keywords, provider: 'openrouter', fallback: true });
+          verifyBackup('Gemini quota exceeded');
+          console.log('🔄 Gemini quota exceeded, using the OpenAI backup for keywords...');
+          const keywords = await generateKeywordsWithBackup(req.body);
+          return res.json({ keywords, provider: 'openai', fallback: true });
         } catch (fallbackErr: any) {
-          return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and OpenRouter failed' });
+          return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and the OpenAI backup failed' });
         }
       }
 
@@ -588,12 +519,12 @@ export function registerAiContentRoutes(
 
       if (isGeminiQuotaError(error)) {
         try {
-          verifyOpenRouterFallback('Gemini quota exceeded');
-          console.log('🔄 Gemini quota exceeded, using OpenRouter for meta tags...');
-          const metaTags = await generateMetaWithOpenRouter(req.body);
-          return res.json({ ...metaTags, provider: 'openrouter', fallback: true });
+          verifyBackup('Gemini quota exceeded');
+          console.log('🔄 Gemini quota exceeded, using the OpenAI backup for meta tags...');
+          const metaTags = await generateMetaWithBackup(req.body);
+          return res.json({ ...metaTags, provider: 'openai', fallback: true });
         } catch (fallbackErr: any) {
-          return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and OpenRouter failed' });
+          return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and the OpenAI backup failed' });
         }
       }
 
@@ -612,12 +543,12 @@ export function registerAiContentRoutes(
 
       if (isGeminiQuotaError(error)) {
         try {
-          verifyOpenRouterFallback('Gemini quota exceeded');
-          console.log('🔄 Gemini quota exceeded, using OpenRouter for alt text...');
+          verifyBackup('Gemini quota exceeded');
+          console.log('🔄 Gemini quota exceeded, using the OpenAI backup for alt text...');
           const prompt = `Generate SEO-optimized image alt text (100-125 characters) for: ${req.body.productName || req.body.title}, Brand: ${req.body.brand || 'Not specified'}, Category: ${req.body.category || 'Not specified'}. Return ONLY the alt text, nothing else.`;
-          const altText = await callOpenRouter(prompt, 200);
+          const altText = await callBackup(prompt, 200);
           await storage.updateApiIntegrationLastUsed(tenantId!, 'claude');
-          return res.json({ altText: altText.trim(), provider: 'openrouter', fallback: true });
+          return res.json({ altText: altText.trim(), provider: 'openai', fallback: true });
         } catch (claudeErr: any) {
           return res.status(500).json({ message: claudeErr.message || 'Both Gemini and Claude failed' });
         }
@@ -658,17 +589,16 @@ export function registerAiContentRoutes(
 
         if (isGeminiQuotaError(error)) {
           try {
-            verifyOpenRouterFallback('Gemini quota exceeded');
-            console.log('🔄 Gemini quota exceeded, using OpenRouter for vision alt text...');
+            verifyBackup('Gemini quota exceeded');
+            console.log('🔄 Gemini quota exceeded, using the OpenAI backup for vision alt text...');
 
-            // Fetch image and convert to base64 for OpenRouter vision
+            // Fetch image and convert to base64 for the OpenAI vision backup
             const imageResponse = await fetch(req.body.imageUrl);
             if (!imageResponse.ok) throw new Error('Failed to fetch image for fallback');
             const imageBuffer = Buffer.from(await imageResponse.arrayBuffer());
             const imageBase64 = imageBuffer.toString('base64');
             const contentType = imageResponse.headers.get('content-type') || 'image/jpeg';
 
-            const { callOpenRouterVision } = await import('../utils/openrouter-fallback');
             const prompt = `Generate SEO-optimized image alt text (100-125 characters) for this product image.
 Product: ${req.body.productTitle}
 Brand: ${req.body.brandName || 'Not specified'}
@@ -677,16 +607,16 @@ Image position: ${req.body.imagePosition || 1}
 
 Return ONLY the alt text, nothing else. Make it descriptive and include the product name.`;
 
-            const altText = await callOpenRouterVision(imageBase64, contentType, prompt, 500);
+            const altText = await callBackupVision(imageBase64, contentType, prompt, 500);
             return res.json({
               altText: altText.trim(),
               characterCount: altText.trim().length,
-              provider: 'openrouter',
+              provider: 'openai',
               fallback: true
             });
           } catch (fallbackErr: any) {
-            console.error('OpenRouter vision fallback failed:', fallbackErr.message);
-            return res.status(500).json({ error: fallbackErr.message || 'Both Gemini and OpenRouter failed' });
+            console.error('OpenAI backup vision failed:', fallbackErr.message);
+            return res.status(500).json({ error: fallbackErr.message || 'Both Gemini and the OpenAI backup failed' });
           }
         }
 
@@ -728,19 +658,19 @@ Return ONLY the alt text, nothing else. Make it descriptive and include the prod
 
       if (isGeminiQuotaError(error)) {
         try {
-          verifyOpenRouterFallback('Gemini quota exceeded');
-          console.log('🔄 Gemini quota exceeded, using OpenRouter for bullet points...');
+          verifyBackup('Gemini quota exceeded');
+          console.log('🔄 Gemini quota exceeded, using the OpenAI backup for bullet points...');
           // Same prompt and the same sales-point rules as Gemini (#22)
           const { title, description, focusKeyword, productType, vendor, tags, existingBulletPoints, count } = req.body;
           const fallback = await bulletPointGenerator.generateBulletPoints(
             { title, description, focusKeyword, productType, vendor, tags, existingBulletPoints, count: count || 5 },
-            // kimi-k2.5 is a "thinking" model: it needs room for reasoning tokens plus output
-            (prompt) => callOpenRouter(prompt, 4096)
+            // 1 OpenAI call per attempt (MAX_ATTEMPTS 3), reasoning_effort none
+            (prompt) => callBackup(prompt, 1000)
           );
-          if (!fallback.success) throw new Error(fallback.error || 'OpenRouter failed to generate bullet points');
-          return res.json({ bulletPoints: fallback.bulletPoints, provider: 'openrouter', fallback: true, ...(fallback.warning ? { warning: fallback.warning } : {}) });
+          if (!fallback.success) throw new Error(fallback.error || 'The OpenAI backup failed to generate bullet points');
+          return res.json({ bulletPoints: fallback.bulletPoints, provider: 'openai', fallback: true, ...(fallback.warning ? { warning: fallback.warning } : {}) });
         } catch (fallbackErr: any) {
-          return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and OpenRouter failed' });
+          return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and the OpenAI backup failed' });
         }
       }
 
