@@ -1,4 +1,6 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { generateMetaTagsWithRules, type MetaTagsResult } from './meta-tags-generator';
+import { geminiModel } from './ai/gemini-model.js';
 
 /**
  * Validates that a URL is a safe external image URL to prevent SSRF attacks.
@@ -236,7 +238,7 @@ export async function generateProductTitles(params: GenerateTitleParams): Promis
   }
 
   const model = genAI.getGenerativeModel({
-    model: "gemini-2.5-flash" // FREE tier, fast, good quality
+    model: geminiModel()
   });
 
   const keyword = params.targetKeyword || params.productName;
@@ -372,7 +374,7 @@ export async function generateProductDescriptions(params: GenerateDescriptionPar
   }
 
   const model = genAI.getGenerativeModel({
-    model: "gemini-2.5-flash"
+    model: geminiModel()
   });
 
   const toneDescriptions = {
@@ -978,7 +980,7 @@ export async function generateProductKeywords(params: GenerateKeywordsParams): P
   }
 
   const model = genAI.getGenerativeModel({
-    model: "gemini-2.5-flash"
+    model: geminiModel()
   });
 
   const prompt = `You are an SEO keyword expert for e-commerce.
@@ -1034,216 +1036,20 @@ Example format:
 }
 
 /**
- * Generate 5 meta title variations and 1 meta description for SEO
+ * Generate up to 5 meta titles and 1 meta description for SEO (D1 package).
+ * Generation is checked against the SEO gate's rules and regenerated with the
+ * reasons (meta-tags-generator.ts); nothing is padded or cut mid-word.
  */
-export async function generateMetaTags(params: GenerateTitleParams): Promise<{ metaTitles: string[]; metaDescription: string }> {
+export async function generateMetaTags(params: GenerateTitleParams): Promise<MetaTagsResult> {
   if (!genAI) {
     throw new Error('Gemini API not initialized. Please set GEMINI_API_KEY in environment.');
   }
-
-  const model = genAI.getGenerativeModel({
-    model: "gemini-2.5-flash"
-  });
-
-  const keyword = params.targetKeyword || params.productName;
-
-  // Determine gender from googleCategory or gender parameter
-  const gender = params.googleCategory?.gender || params.gender || 'Unisex';
-  const genderFormatted = gender === 'Men' ? "Men's" : gender === 'Women' ? "Women's" : "Unisex";
-
-  // Format product name to Title Case (SEO best practice: NEVER use ALL CAPS)
-  const productNameFormatted = toTitleCase(params.productName);
-
-  // Format color to Title Case (SEO best practice: NEVER use ALL CAPS)
-  const colorFormatted = params.color ? toTitleCase(params.color) : '';
-
-  const prompt = `You are an SEO expert who follows apparel SEO best practices (Amazon, Shopify, Google Shopping standards) and Yoast SEO optimization.
-
-Product Information:
-- **PRODUCT NAME (use in Title Case): "${productNameFormatted}"** ← USE THIS (NOT ALL CAPS!)
-${params.selectedTitle ? `- **Selected SEO Title** (use this as PRIMARY reference for meta title): "${params.selectedTitle}"` : ''}
-- Category: ${params.category}
-- Brand: ${params.brand || 'Not specified'}
-- Price: $${params.price || 'Not specified'}
-- Key Features: ${params.keyFeatures?.join(', ') || 'Not specified'}
-${params.vendorDescription ? `- **Vendor Description**: ${params.vendorDescription.substring(0, 200)}...` : ''}
-- Target Keyword: ${keyword}
-- Gender: ${genderFormatted}
-${colorFormatted ? `- Color: ${colorFormatted} (in Title Case - NEVER use ALL CAPS)` : ''}
-
-CRITICAL: Generate EXACTLY 5 DIFFERENT meta title variations (not just 1).
-
-⚠️ CHARACTER COUNT IS CRITICAL - FAILURE TO MEET 50-60 RANGE = IMMEDIATE REJECTION ⚠️
-
-Meta Title Requirements (Apparel SEO Standard):
-- Generate EXACTLY 5 variations
-- ⚠️ EACH TITLE MUST BE **MINIMUM 50 CHARACTERS** (46-49 = TOO SHORT = REJECTED!)
-- ⚠️ EACH TITLE MUST BE **MAXIMUM 60 CHARACTERS** (61+ = TOO LONG = REJECTED!)
-- ⚠️ OPTIMAL RANGE: 55-60 characters (TARGET THIS!)
-- COUNT EVERY SINGLE CHARACTER INCLUDING SPACES AND PUNCTUATION
-- Brand "${params.brand}" MUST be in the FIRST 3 WORDS of each variation
-
-STEP-BY-STEP PROCESS FOR EACH TITLE:
-1. Write the title
-2. COUNT characters (including spaces, dashes, apostrophes)
-3. If < 50 chars: ADD more descriptive words (e.g., "Premium", "Stylish", "Modern")
-4. If > 60 chars: REMOVE unnecessary words
-5. If 50-60 chars: PERFECT, keep it!
-
-Format: [BRAND] [${genderFormatted}] [PRODUCT NAME] - [DESCRIPTIVE FEATURE] - ${colorFormatted || '[COLOR]'}
-
-GOOD EXAMPLES (55-60 chars = GREEN):
-✅ "${params.brand} ${genderFormatted} ${productNameFormatted} - Premium Relaxed Fit - ${colorFormatted || 'Black'}" (58 chars)
-✅ "${params.brand} ${genderFormatted} ${productNameFormatted} - Durable Ripstop Fabric - ${colorFormatted || 'Black'}" (60 chars)
-
-BAD EXAMPLES (< 50 chars = RED = REJECTED):
-❌ "${params.brand} ${genderFormatted} ${productNameFormatted} - Relaxed - ${colorFormatted || 'Black'}" (46 chars - TOO SHORT!)
-❌ "${params.brand} ${genderFormatted} ${productNameFormatted} - Casual - ${colorFormatted || 'Black'}" (45 chars - TOO SHORT!)
-
-Each variation should emphasize DIFFERENT features:
-- Variation 1: Focus on fit/style (add adjectives: "Premium", "Modern", "Classic")
-- Variation 2: Focus on material/fabric (add adjectives: "Durable", "High-Quality", "Premium")
-- Variation 3: Focus on occasion (add adjectives: "Everyday", "Versatile", "All-Day")
-- Variation 4: Focus on benefit (add adjectives: "Ultimate", "Superior", "Maximum")
-- Variation 5: Focus on unique feature (add adjectives: "Signature", "Exclusive", "Standout")
-- ❌ WRONG: "${params.brand} ${genderFormatted} ${params.productName}" (ALL CAPS product name)
-- ✅ CORRECT: "${params.brand} ${genderFormatted} ${productNameFormatted}" (Title Case product name)
-- Product name MUST be in Title Case: "${productNameFormatted}" (NOT "${params.productName}")
-- Color MUST be in Title Case (e.g., "Concrete" NOT "CONCRETE")
-- Color MUST be near the end (NOT at the beginning)
-- Make each variation clickable and compelling
-
-Meta Description Requirements (Yoast Standard):
-- Generate ONLY 1 meta description (not 5)
-- Length: EXACTLY 130-150 characters (STRICT - target 145 chars max!)
-- ABSOLUTE MAXIMUM: 156 characters (anything over gets truncated by Google)
-- Start with product name or brand in the FIRST 10 WORDS
-- MUST include the focus keyword "${keyword}" in the FIRST SENTENCE (Yoast requirement!)
-- Include ONE main benefit or USP
-- Include ONE call-to-action (Shop, Buy, Get, Discover, etc.)
-- Mention color in Title Case: "${colorFormatted}" (NOT ALL CAPS)
-- Use sentence case (normal capitalization, NOT Title Case for every word)
-- Keep it SHORT and compelling
-- COUNT CHARACTERS - if over 150, remove words immediately
-
-CRITICAL CAPITALIZATION RULES (SEO Compliance):
-- ✅ USE Title Case for product name: "${productNameFormatted}"
-- ✅ USE Title Case for colors: "Concrete", "Space Gray", "Navy Blue"
-- ❌ NEVER use ALL CAPS: "${params.productName}", "CONCRETE", "SPACE GRAY"
-- Meta titles: Use Title Case for product name and attributes
-- Meta description: Use sentence case (normal capitalization)
-
-⚠️ FINAL CHARACTER COUNT VALIDATION (DO THIS BEFORE RETURNING!) ⚠️
-
-FOR EACH META TITLE:
-1. Count the characters (use your internal character counter)
-2. If < 50 characters: ADD descriptive adjectives until you reach 50-60
-3. If > 60 characters: REMOVE words until you reach 50-60
-4. If 50-60 characters: PERFECT! Use it.
-
-REJECTION CRITERIA:
-❌ ANY title with < 50 characters = FAILED GENERATION
-❌ ANY title with > 60 characters = FAILED GENERATION
-✅ ALL 5 titles must be 50-60 characters (ideally 55-60)
-
-Meta Description:
-- MUST be 130-156 characters (target 145 max)
-- Include focus keyword "${keyword}" in first sentence
-- Benefits, CTA, stay under 150 characters
-
-Return in this EXACT format (no extra text):
-META_TITLE_1: [50-60 character title here]
-META_TITLE_2: [50-60 character title here]
-META_TITLE_3: [50-60 character title here]
-META_TITLE_4: [50-60 character title here]
-META_TITLE_5: [50-60 character title here]
-META_DESCRIPTION: [130-150 character description here]`;
-
-
-
+  const model = genAI.getGenerativeModel({ model: geminiModel() });
   try {
-    const result = await model.generateContent(prompt);
-    const response = await result.response;
-    const text = response.text();
-
-    console.log('🎯 META TAGS AI RESPONSE:', text.substring(0, 500)); // Debug: see what AI returned
-
-    // Parse the response - extract all 5 meta title variations
-    const title1Match = text.match(/META_TITLE_1:\s*(.+)/i);
-    const title2Match = text.match(/META_TITLE_2:\s*(.+)/i);
-    const title3Match = text.match(/META_TITLE_3:\s*(.+)/i);
-    const title4Match = text.match(/META_TITLE_4:\s*(.+)/i);
-    const title5Match = text.match(/META_TITLE_5:\s*(.+)/i);
-    const descMatch = text.match(/META_DESCRIPTION:\s*(.+)/i);
-
-    // Collect all found titles
-    const metaTitles: string[] = [];
-    if (title1Match) metaTitles.push(title1Match[1].trim());
-    if (title2Match) metaTitles.push(title2Match[1].trim());
-    if (title3Match) metaTitles.push(title3Match[1].trim());
-    if (title4Match) metaTitles.push(title4Match[1].trim());
-    if (title5Match) metaTitles.push(title5Match[1].trim());
-
-    console.log('🎯 PARSED META TITLES:', { count: metaTitles.length, titles: metaTitles });
-
-    // Validate we have at least 3 titles (allow partial success)
-    if (metaTitles.length < 3 || !descMatch) {
-      throw new Error(`Failed to parse meta tags from response. Found ${metaTitles.length} titles, need at least 3.`);
-    }
-
-    // 🔧 BACKEND VALIDATION: Fix titles that are too short (< 50 chars)
-    const descriptiveWords = [
-      'Premium', 'Stylish', 'Modern', 'Classic', 'Quality',
-      'Comfortable', 'Durable', 'Versatile', 'Essential', 'Perfect'
-    ];
-
-    const validatedTitles = metaTitles.map((title, index) => {
-      let fixedTitle = title;
-
-      // If title is too short, add descriptive adjectives
-      if (fixedTitle.length < 50) {
-        console.log(`⚠️ Title ${index + 1} is too short (${fixedTitle.length} chars): "${fixedTitle}"`);
-
-        // Strategy: Add adjective before the feature part (before the first dash)
-        const parts = fixedTitle.split(' - ');
-        if (parts.length >= 2) {
-          // Add adjective to the feature (middle part)
-          const adjective = descriptiveWords[index % descriptiveWords.length];
-          parts[1] = `${adjective} ${parts[1]}`;
-          fixedTitle = parts.join(' - ');
-          console.log(`✅ Fixed to ${fixedTitle.length} chars: "${fixedTitle}"`);
-        }
-      }
-
-      // If still too short, add another adjective to product name
-      if (fixedTitle.length < 50) {
-        const parts = fixedTitle.split(' - ');
-        if (parts.length >= 1) {
-          const secondAdjective = descriptiveWords[(index + 5) % descriptiveWords.length];
-          parts[0] = parts[0].replace(/Pants/, `${secondAdjective} Pants`);
-          fixedTitle = parts.join(' - ');
-          console.log(`✅ Second fix to ${fixedTitle.length} chars: "${fixedTitle}"`);
-        }
-      }
-
-      // If too long, truncate intelligently
-      if (fixedTitle.length > 60) {
-        console.log(`⚠️ Title ${index + 1} is too long (${fixedTitle.length} chars): "${fixedTitle}"`);
-        fixedTitle = fixedTitle.substring(0, 60);
-        console.log(`✅ Truncated to 60 chars: "${fixedTitle}"`);
-      }
-
-      return fixedTitle;
+    return await generateMetaTagsWithRules(params, async (prompt) => {
+      const result = await model.generateContent(prompt);
+      return (await result.response).text();
     });
-
-    const result2 = {
-      metaTitles: validatedTitles,
-      metaDescription: descMatch[1].trim()
-    };
-
-    console.log('🎯 RETURNING META TAGS (after validation):', result2);
-
-    return result2;
   } catch (error: any) {
     throw handleGeminiError(error, 'generate meta tags');
   }
@@ -1264,7 +1070,7 @@ export async function generateImageAltText(params: {
   }
 
   const model = genAI.getGenerativeModel({
-    model: "gemini-2.5-flash"
+    model: geminiModel()
   });
 
   const keyword = params.targetKeyword || params.productName;
@@ -1330,7 +1136,7 @@ export async function analyzeSizeChartImage(imageUrl: string): Promise<{
   }
 
   const model = genAI.getGenerativeModel({
-    model: "gemini-2.5-flash" // Supports vision
+    model: geminiModel() // Supports vision
   });
 
   const prompt = `You are an expert at analyzing apparel size charts and technical specifications.
@@ -1487,7 +1293,7 @@ export async function generateKeywordVariationsForTrends(params: GenerateKeyword
   }
 
   const model = genAI.getGenerativeModel({
-    model: "gemini-2.5-flash"
+    model: geminiModel()
   });
 
   const prompt = `You are an expert SEO strategist for AUTHORIZED RETAILERS with deep knowledge of 2025 e-commerce SEO best practices and keyword research.
@@ -1701,7 +1507,7 @@ export async function extractProductDataWithAI(
   console.log(`🤖 Starting AI extraction for: ${productUrl}`);
 
   const model = genAI.getGenerativeModel({
-    model: 'gemini-2.5-flash', // Free tier, fast, multimodal
+    model: geminiModel(), // Free tier, fast, multimodal
   });
 
   // Clean HTML to reduce tokens
@@ -1933,7 +1739,7 @@ Example good alt text:
 Return ONLY the alt text, no quotes, no explanation.`;
 
     const model = genAI.getGenerativeModel({
-      model: "gemini-2.5-flash" // Supports vision
+      model: geminiModel() // Supports vision
     });
 
     console.log(`   Sending to Gemini Vision API...`);
@@ -2004,7 +1810,7 @@ export async function generateCollectionDescription(params: GenerateCollectionDe
   }
 
   const model = genAI.getGenerativeModel({
-    model: "gemini-2.5-flash"
+    model: geminiModel()
   });
 
   const keyword = params.focusKeyword || params.collectionName;
@@ -2116,8 +1922,8 @@ Return ONLY in the specified format. No markdown code fences, no explanations, n
     }
 
     // If meta fields are missing, generate reasonable defaults
-    const finalMetaTitle = metaTitle || `${params.collectionName} | Shop Now`;
-    const finalMetaDescription = metaDescription || `Browse our ${params.collectionName.toLowerCase()} collection. Shop ${params.sampleBrands.slice(0, 2).join(' & ') || 'premium styles'} today.`;
+    const finalMetaTitle = metaTitle || params.collectionName;
+    const finalMetaDescription = metaDescription || `The ${params.collectionName} collection${params.sampleBrands.length ? `, with ${params.sampleBrands.slice(0, 2).join(' & ')}` : ''}.`;
 
     console.log(`   ✅ Collection description generated (${description.split(/\s+/).length} words)`);
     console.log(`   ✅ Meta title: "${finalMetaTitle}" (${finalMetaTitle.length} chars)`);

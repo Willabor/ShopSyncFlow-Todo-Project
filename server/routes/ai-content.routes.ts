@@ -6,19 +6,20 @@ import * as googleTrendsService from "../services/google-trends.service.js";
 import * as googleAdsService from "../services/google-ads-keyword.service.js";
 import * as yoastAnalysisService from "../services/yoast-analysis.service.js";
 import * as bulletPointGenerator from "../services/bullet-point-generator.service.js";
+import { generateMetaTagsWithRules } from "../services/meta-tags-generator.js";
+import { geminiModel, openRouterGeminiModel } from "../services/ai/gemini-model.js";
 
 /**
  * Call OpenRouter API with a prompt (fallback when Gemini is unavailable)
  * Uses OpenAI-compatible API via OpenRouter with Kimi K2.5 model
  */
 /**
- * Default model: google/gemini-2.5-flash (fast, non-thinking).
- * NOTE: the old slug google/gemini-2.0-flash-001 was removed from OpenRouter
- * (returns 404 "No endpoints found"), which broke the fallback entirely.
+ * Model: openRouterGeminiModel() = "google/" + the app's Gemini model setting.
+ * NOTE: hard-coded slugs (google/gemini-2.0-flash-001, google/gemini-2.5-flash)
+ * were removed from OpenRouter ("No endpoints found"), which broke the fallback.
  * Avoid "thinking" models (kimi-k2.5, deepseek-r1) - they consume all tokens
  * on internal reasoning and return empty content.
  */
-const OPENROUTER_DEFAULT_MODEL = 'google/gemini-2.5-flash';
 const OPENROUTER_TIMEOUT_MS = 30000; // 30-second timeout
 
 async function callOpenRouter(prompt: string, maxTokens: number = 2000, modelOverride?: string): Promise<string> {
@@ -27,7 +28,7 @@ async function callOpenRouter(prompt: string, maxTokens: number = 2000, modelOve
     throw new Error('OpenRouter fallback not configured. Set OPENROUTER_API_KEY in environment.');
   }
 
-  const model = modelOverride || process.env.OPENROUTER_DEFAULT_MODEL || OPENROUTER_DEFAULT_MODEL;
+  const model = modelOverride || openRouterGeminiModel();
   console.log(`[OpenRouter] Calling model=${model}, max_tokens=${maxTokens}`);
 
   const controller = new AbortController();
@@ -182,42 +183,6 @@ Return ONLY 5 keywords, one per line. No numbering, no explanations. Each keywor
   return text.split('\n').map((k: string) => k.trim()).filter((k: string) => k.length > 0).slice(0, 5);
 }
 
-/**
- * Generate meta tags using OpenRouter
- */
-async function generateMetaWithOpenRouter(params: any): Promise<any> {
-  const prompt = `You are an SEO expert. Generate meta tags for this product:
-
-Product: ${params.productName || params.title}
-Brand: ${params.brand || params.vendorName || 'Not specified'}
-Category: ${params.category || 'Not specified'}
-Focus Keyword: ${params.focusKeyword || params.productName || params.title}
-
-Generate:
-1. Five meta title variations (50-60 characters each)
-2. One meta description (130-150 characters)
-
-Format your response EXACTLY as:
-TITLES:
-1. [title]
-2. [title]
-3. [title]
-4. [title]
-5. [title]
-DESCRIPTION: [description]`;
-
-  const text = await callOpenRouter(prompt, 500);
-
-  const titles = text.split('\n')
-    .filter((line: string) => /^\d\./.test(line.trim()))
-    .map((line: string) => line.replace(/^\d\.\s*/, '').trim())
-    .slice(0, 5);
-
-  const descMatch = text.match(/DESCRIPTION:\s*(.+)/i);
-  const description = descMatch ? descMatch[1].trim() : '';
-
-  return { metaTitles: titles, metaDescription: description };
-}
 
 /**
  * Generate collection description using OpenRouter
@@ -271,7 +236,7 @@ export function registerAiContentRoutes(
   app.get("/api/ai/status", requireAuth, (req: Request, res: Response) => {
     res.json({
       available: geminiService.isGeminiAvailable(),
-      model: "gemini-2.5-flash",
+      model: geminiModel(),
       provider: "Google Gemini"
     });
   });
@@ -590,7 +555,8 @@ export function registerAiContentRoutes(
         try {
           verifyOpenRouterFallback('Gemini quota exceeded');
           console.log('🔄 Gemini quota exceeded, using OpenRouter for meta tags...');
-          const metaTags = await generateMetaWithOpenRouter(req.body);
+          // Same prompt, rules and regeneration as the Gemini path (D1)
+          const metaTags = await generateMetaTagsWithRules(req.body, (prompt) => callOpenRouter(prompt, 800));
           return res.json({ ...metaTags, provider: 'openrouter', fallback: true });
         } catch (fallbackErr: any) {
           return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and OpenRouter failed' });
