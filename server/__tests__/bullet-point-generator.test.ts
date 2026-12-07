@@ -85,4 +85,9 @@ describe('bullet point generator (#22)', () => {
     expect(cleanBullet(' "Camo 2.0 Print: A bold camouflage look." ')).toBe('Camo 2.0 Print: A bold camouflage look');
     expect(cleanBullet('Easy Fit: Sizes XS to 3XL')).toBe('Easy Fit: Sizes XS to 3XL');
   });
+
+  it('straightens curly marks and the en dash', () => {
+    expect(cleanBullet('Heavy Cotton: The tee’s “boxy” cut in sizes 8–16')).toBe(`Heavy Cotton: The tee's "boxy" cut in sizes 8-16`);
+    expect(cleanBullet('“Quoted Header: wrapped in curly quotes”')).toBe('Quoted Header: wrapped in curly quotes');
+  });
 });

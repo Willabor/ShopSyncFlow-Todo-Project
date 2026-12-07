@@ -306,7 +306,10 @@ export function parseResponse(text: string, expectedCount: number): string[] | n
  * too long is regenerated instead of cut mid-sentence.
  */
 export function cleanBullet(text: string): string {
-  let cleaned = text.trim();
+  // Straight marks only (the load normalised ’ ‘ “ ” and the en dash; feeds
+  // and Amazon show curly marks inconsistently). First, so curly wrapping
+  // quotes are unwrapped too.
+  let cleaned = text.trim().replace(/[‘’‛]/g, "'").replace(/[“”‟]/g, '"').replace(/–/g, "-");
   if (
     (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
     (cleaned.startsWith("'") && cleaned.endsWith("'"))
