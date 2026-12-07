@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { checkSalesPoint, salesPointLength, SALES_POINT_MAX_CHARS } from '../../shared/sales-point-rules';
+import { checkSalesPoint, fillerProblems, salesPointLength, SALES_POINT_MAX_CHARS } from '../../shared/sales-point-rules';
 
 const ok = (t: string, allowed: string[] = []) => checkSalesPoint(t, allowed);
 
@@ -45,6 +45,19 @@ describe('sales-point rules (#22, approved plan steps 1-3)', () => {
   it('rule 5: no fabric percentage and no care instructions', () => {
     expect(ok('Soft Blend: 60% cotton and 40% polyester.').problems).toContain('fabric percentage');
     expect(ok('Easy Care: Machine wash cold and tumble dry low.').ok).toBe(false);
+  });
+
+  it('filler: brand-only header and "Authentic [brand]" body (not one of the 5 rules)', () => {
+    expect(fillerProblems('3Forty Inc: Authentic 3Forty Inc streetwear', '3Forty Inc')).toEqual([
+      'header is only the brand name',
+      'filler: says nothing beyond the brand name (e.g. "Authentic [brand] streetwear")',
+    ]);
+    expect(fillerProblems('Jordan Craig: Part of the Jordan Craig streetwear lineup', 'Jordan Craig')).toHaveLength(2);
+    expect(fillerProblems('Brand Story: Authentic Koya Streetwear collection', 'Koya Streetwear')).toHaveLength(1);
+    // real product facts are not filler, even with the brand in them
+    expect(fillerProblems('Stacked Fit: Jordan Craig jeans with a stacked leg', 'Jordan Craig')).toEqual([]);
+    expect(fillerProblems('Jordan Craig Denim: Stacked jeans with a zip fly', 'Jordan Craig')).toEqual([]);
+    expect(fillerProblems('Relaxed Fit: Loose through the leg', null)).toEqual([]);
   });
 
   it('rule 5: a spelled-out percent is a fabric percentage too (rest run row 8930527641832/3)', () => {

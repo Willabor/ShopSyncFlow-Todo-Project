@@ -52,6 +52,35 @@ const HEADER = new RegExp(
   String.raw`^(${HEADER_WORD}(?:[ -](?:${HEADER_WORD}|and|of|for|to|in|on|with|&)){1,2}): \S`
 );
 
+/** Words that add nothing when they surround a brand name ("Authentic X streetwear"). */
+const FILLER_WORDS = new Set([
+  "authentic", "genuine", "original", "official", "part", "of", "the", "a", "an", "from", "by", "for",
+  "brand", "brands", "streetwear", "lineup", "line", "collection", "apparel", "style", "styles",
+  "clothing", "wear", "label", "gear", "piece", "item", "accessory", "accessories", "inc", "llc", "co",
+]);
+
+const plainWords = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * Filler points that say nothing about the product. The rewrite load deleted
+ * 119 of these (e.g. "3Forty Inc: Authentic 3Forty Inc streetwear", "Jordan
+ * Craig: Part of the Jordan Craig streetwear lineup"). Not one of the 5 rules:
+ * the generator rejects them so a slot is never filled with filler.
+ */
+export function fillerProblems(text: string, vendor?: string | null): string[] {
+  const problems: string[] = [];
+  const colon = text.indexOf(": ");
+  const header = colon >= 0 ? text.slice(0, colon) : "";
+  const body = colon >= 0 ? text.slice(colon + 2) : text;
+  const brand = vendor ? plainWords(vendor) : "";
+  if (brand && plainWords(header) === brand) problems.push("header is only the brand name");
+  let rest = ` ${plainWords(body)} `;
+  if (brand) rest = rest.split(` ${brand} `).join(" ");
+  const left = rest.split(" ").filter((w) => w && !FILLER_WORDS.has(w));
+  if (left.length === 0) problems.push('filler: says nothing beyond the brand name (e.g. "Authentic [brand] streetwear")');
+  return problems;
+}
+
 export interface SalesPointCheck {
   ok: boolean;
   problems: string[];

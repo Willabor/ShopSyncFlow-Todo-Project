@@ -7,7 +7,7 @@
  */
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
-import { checkSalesPoint, SALES_POINT_MAX_CHARS } from "@shared/sales-point-rules";
+import { checkSalesPoint, fillerProblems, SALES_POINT_MAX_CHARS } from "@shared/sales-point-rules";
 
 // ============================================================================
 // Types
@@ -135,12 +135,12 @@ export async function generateWithRules(
     for (const raw of parsed) {
       const bullet = cleanBullet(raw);
       if (!bullet) continue;
-      const check = checkSalesPoint(bullet, allowedCaps);
-      if (check.ok && !accepted.includes(bullet)) {
+      const problems = [...checkSalesPoint(bullet, allowedCaps).problems, ...fillerProblems(bullet, request.vendor)];
+      if (problems.length === 0 && !accepted.includes(bullet)) {
         accepted.push(bullet);
         if (accepted.length === count) break;
-      } else if (!check.ok) {
-        rejected.push({ text: bullet, problems: check.problems });
+      } else if (problems.length > 0) {
+        rejected.push({ text: bullet, problems });
       }
     }
     if (rejected.length > 0) {
@@ -218,7 +218,8 @@ HARD RULES (a bullet that breaks any rule is rejected):
 6. Do not repeat the full product title inside the bullet. Use the space for the benefit.
 7. Only state facts supported by the product information above. Do not invent materials, features or policies.
 8. No emojis, special symbols or HTML. Write each bullet as a phrase with NO period or other punctuation at the end (Amazon style).
-${firstMustHaveKeyword ? `9. The FIRST bullet must include "${focusKeyword}" naturally, or its most important words if the full keyword does not fit.\n` : ""}10. Each bullet covers a different customer benefit.
+9. Every bullet says something about THIS product. No header that is only the brand name, and no filler such as "Authentic [brand] streetwear" or "Part of the [brand] lineup".
+${firstMustHaveKeyword ? `10. The FIRST bullet must include "${focusKeyword}" naturally, or its most important words if the full keyword does not fit.\n` : ""}11. Each bullet covers a different customer benefit.
 
 CORRECT EXAMPLES:
 Comfortable Fit: Relaxed through the hip with stretch fabric that moves with you all day

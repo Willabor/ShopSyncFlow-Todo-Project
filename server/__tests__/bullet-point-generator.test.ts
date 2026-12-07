@@ -69,6 +69,18 @@ describe('bullet point generator (#22)', () => {
     expect(p).not.toMatch(/HEADER IN ALL CAPS|power words|30-day|SATISFACTION GUARANTEED -/);
   });
 
+  it('rejects filler: a header that is only the brand, or "Authentic [brand] streetwear"', async () => {
+    const filler = ['Smoke Rise: A relaxed tee for everyday wear', 'Brand Pride: Authentic Smoke Rise streetwear', 'Brand Story: Part of the Smoke Rise lineup'];
+    const complete = vi.fn()
+      .mockResolvedValueOnce(reply([...filler, good[0]]))
+      .mockResolvedValueOnce(reply(good.slice(1)));
+    const result = await generateWithRules(req, complete);
+    expect(result.bulletPoints).toEqual(good);
+    const secondPrompt = complete.mock.calls[1][0] as string;
+    expect(secondPrompt).toContain('header is only the brand name');
+    expect(secondPrompt).toContain('says nothing beyond the brand name');
+  });
+
   it('drops a trailing period (Amazon style), keeps periods inside the text', () => {
     expect(cleanBullet(' "Camo 2.0 Print: A bold camouflage look." ')).toBe('Camo 2.0 Print: A bold camouflage look');
     expect(cleanBullet('Easy Fit: Sizes XS to 3XL')).toBe('Easy Fit: Sizes XS to 3XL');
