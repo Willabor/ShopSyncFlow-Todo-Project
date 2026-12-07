@@ -8,6 +8,7 @@
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { checkSalesPoint, fillerProblems, SALES_POINT_MAX_CHARS } from "@shared/sales-point-rules";
+import { findNewFacts } from "@shared/sales-point-rewrite";
 
 // ============================================================================
 // Types
@@ -117,6 +118,13 @@ export async function generateWithRules(
 ): Promise<BulletPointGenerationResult> {
   const count = Math.min(Math.max(request.count || 5, 1), 5);
   const allowedCaps = request.vendor ? [request.vendor] : [];
+  // Everything the product record says: a bullet may only state these facts
+  // (numbers, names, materials, features). The focus keyword is the editor's
+  // own input and must be usable in bullet 1.
+  const factSources = [
+    request.title, request.description ? stripHtml(request.description) : "", request.vendor ?? "",
+    request.productType ?? "", ...(request.tags ?? []), request.focusKeyword ?? "",
+  ];
   const accepted: string[] = [];
   let rejected: Array<{ text: string; problems: string[] }> = [];
   let attempts = 0;
@@ -135,7 +143,11 @@ export async function generateWithRules(
     for (const raw of parsed) {
       const bullet = cleanBullet(raw);
       if (!bullet) continue;
-      const problems = [...checkSalesPoint(bullet, allowedCaps).problems, ...fillerProblems(bullet, request.vendor)];
+      const problems = [
+        ...checkSalesPoint(bullet, allowedCaps).problems,
+        ...fillerProblems(bullet, request.vendor),
+        ...findNewFacts(bullet, factSources, allowedCaps).map((f) => `adds "${f.match}", which the product information does not say`),
+      ];
       if (problems.length === 0 && !accepted.includes(bullet)) {
         accepted.push(bullet);
         if (accepted.length === count) break;
@@ -205,7 +217,7 @@ PRODUCT INFORMATION:
 - Brand: ${request.vendor || "Not specified"}
 - Category: ${request.productType || "General"}
 - Tags: ${request.tags?.slice(0, 10).join(", ") || "None"}
-- Description excerpt: ${cleanDescription.substring(0, 400)}
+- Description: ${cleanDescription || "None"}
 
 TARGET KEYWORD: "${focusKeyword}"
 ${keep}${fix}
@@ -216,12 +228,12 @@ HARD RULES (a bullet that breaks any rule is rejected):
 4. No promotional words: premium, guaranteed, exclusive, best, perfect. No price, sale, shipping, returns, refund or guarantee claims.
 5. No fabric percentages (e.g. "60% cotton", "100 percent cotton") and no care instructions (washing, drying, ironing).
 6. Do not repeat the full product title inside the bullet. Use the space for the benefit.
-7. Only state facts supported by the product information above. Do not invent materials, features or policies.
+7. Only state facts in the product information above. Every number, name, material, fabric, fit and feature must appear there; do not invent materials, features, care or policies. If the information supports fewer than ${count} different bullets, return fewer. Never pad.
 8. No emojis, special symbols or HTML. Write each bullet as a phrase with NO period or other punctuation at the end (Amazon style).
 9. Every bullet says something about THIS product. No header that is only the brand name, and no filler such as "Authentic [brand] streetwear" or "Part of the [brand] lineup".
 ${firstMustHaveKeyword ? `10. The FIRST bullet must include "${focusKeyword}" naturally, or its most important words if the full keyword does not fit.\n` : ""}11. Each bullet covers a different customer benefit.
 
-CORRECT EXAMPLES:
+CORRECT EXAMPLES (style only: their facts are NOT this product's facts):
 Comfortable Fit: Relaxed through the hip with stretch fabric that moves with you all day
 Clean Finish: Tonal stitching and a flat-felled inseam keep the look sharp after many wears
 Easy Styling: Pairs with sneakers or boots for a casual look that works from day to night

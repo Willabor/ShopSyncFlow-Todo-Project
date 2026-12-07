@@ -44,6 +44,13 @@ describe("fact guard", () => {
     expect(findNewFacts("Patch Detail: Joggers with a 4D patch", [old])).toEqual([{ rule: "number", match: "4" }]);
   });
 
+  it("singular/plural of a source word is not a new name (T-shirt vs T-Shirts)", () => {
+    const src = ["Rawyalty Men Smiley Drip Puff Print Crew Neck T-Shirts (White)"];
+    expect(findNewFacts("Crew Neck Tee: Rawyalty crew neck T-shirt in white", src)).toEqual([]);
+    expect(findNewFacts("Puff Print: Raised Smiley Drips on the front", src)).toEqual([]);
+    expect(findNewFacts("Puff Print: A Smiley print by Nike", src)).toEqual([{ rule: "name", match: "Nike" }]);
+  });
+
   it("allowed_caps names are not new facts", () => {
     expect(findNewFacts("Tribute Tee: A tee that honors DMX", ["A DMX tribute tee"], ["DMX"])).toEqual([]);
   });

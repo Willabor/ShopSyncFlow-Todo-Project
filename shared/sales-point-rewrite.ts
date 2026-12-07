@@ -137,7 +137,9 @@ export function findNewFacts(newText: string, sources: string[], allowedCaps: st
     if (!/^\p{Lu}/u.test(word)) return;
     if (i === 0) return; // first word of the benefit may be capitalised as a sentence start
     const lower = word.toLowerCase();
-    if (caps.has(lower) || tokens(word).every((t) => srcWords.has(t))) return;
+    // singular/plural of a source word is not a new name ("T-shirt" vs "T-Shirts")
+    const inSource = (t: string) => srcWords.has(t) || srcWords.has(`${t}s`) || (t.endsWith("s") && srcWords.has(t.slice(0, -1)));
+    if (caps.has(lower) || tokens(word).every(inSource)) return;
     if (/^(?:i|a)$/i.test(word)) return;
     add("name", word);
   });
