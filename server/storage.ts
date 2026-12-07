@@ -114,6 +114,7 @@ import session from "express-session";
 import connectPg from "connect-pg-simple";
 import { pool } from "./db";
 import { encryptField, decryptField } from "./utils/field-encryption.js";
+import { normalizeOptionValues, normalizeVariantSizes, sizeSpellings } from "@shared/size-utils";
 
 const PostgresSessionStore = connectPg(session);
 
@@ -2914,7 +2915,7 @@ export class DatabaseStorage implements IStorage {
   async createProductOption(insertOption: InsertProductOption): Promise<ProductOption> {
     const [option] = await db
       .insert(productOptions)
-      .values(insertOption)
+      .values({ ...insertOption, values: normalizeOptionValues(insertOption.values) })
       .returning();
     return option;
   }
@@ -2922,7 +2923,7 @@ export class DatabaseStorage implements IStorage {
   async updateProductOption(id: string, updates: Partial<ProductOption>): Promise<ProductOption | undefined> {
     const [option] = await db
       .update(productOptions)
-      .set({ ...updates, updatedAt: new Date() })
+      .set({ ...updates, ...("values" in updates ? { values: normalizeOptionValues(updates.values) } : {}), updatedAt: new Date() })
       .where(eq(productOptions.id, id))
       .returning();
     return option;
@@ -2964,6 +2965,7 @@ export class DatabaseStorage implements IStorage {
    * If not, creates a new option
    */
   async upsertProductOption(productId: string, name: string, values: string[]): Promise<ProductOption> {
+    values = normalizeOptionValues(values);
     // Check if option already exists
     const existingOptions = await db
       .select()
@@ -3022,6 +3024,8 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createProductVariant(insertVariant: InsertProductVariant): Promise<ProductVariant> {
+    // Jean sizes in small x ("34W x 32L"), Willabor 2026-12-07
+    insertVariant = normalizeVariantSizes(insertVariant);
     // Check for duplicate variant (same option combination)
     // Build WHERE conditions - use isNull() for null values, eq() for strings
     const conditions = [eq(productVariants.productId, insertVariant.productId)];
@@ -3030,21 +3034,24 @@ export class DatabaseStorage implements IStorage {
     if (insertVariant.option1 === null || insertVariant.option1 === undefined) {
       conditions.push(isNull(productVariants.option1));
     } else {
-      conditions.push(eq(productVariants.option1, insertVariant.option1));
+      // A stale "34W X 32L" row is the same variant as "34W x 32L"
+      conditions.push(inArray(productVariants.option1, sizeSpellings(insertVariant.option1)));
     }
 
     // Handle option2
     if (insertVariant.option2 === null || insertVariant.option2 === undefined) {
       conditions.push(isNull(productVariants.option2));
     } else {
-      conditions.push(eq(productVariants.option2, insertVariant.option2));
+      // A stale "34W X 32L" row is the same variant as "34W x 32L"
+      conditions.push(inArray(productVariants.option2, sizeSpellings(insertVariant.option2)));
     }
 
     // Handle option3
     if (insertVariant.option3 === null || insertVariant.option3 === undefined) {
       conditions.push(isNull(productVariants.option3));
     } else {
-      conditions.push(eq(productVariants.option3, insertVariant.option3));
+      // A stale "34W X 32L" row is the same variant as "34W x 32L"
+      conditions.push(inArray(productVariants.option3, sizeSpellings(insertVariant.option3)));
     }
 
     const existingVariant = await db
@@ -3076,7 +3083,7 @@ export class DatabaseStorage implements IStorage {
   async updateProductVariant(variantId: string, updates: Partial<ProductVariant>): Promise<ProductVariant | undefined> {
     const [variant] = await db
       .update(productVariants)
-      .set({ ...updates, updatedAt: new Date() })
+      .set({ ...normalizeVariantSizes(updates), updatedAt: new Date() })
       .where(eq(productVariants.id, variantId))
       .returning();
     return variant;

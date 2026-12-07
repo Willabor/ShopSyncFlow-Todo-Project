@@ -22,7 +22,7 @@ import { ChevronDown, ChevronRight, Upload, MoreVertical, Trash2, RefreshCw, Map
 import { ImageSelectorModal } from "./ImageSelectorModal";
 import { VariantEditorDialog } from "./VariantEditorDialog";
 import type { ProductVariant, LocationInventory } from "@shared/schema";
-import { SIZE_ORDER } from "@shared/size-utils";
+import { compareSizes } from "@shared/size-utils";
 
 interface GroupedVariantListProps {
   productId: string;
@@ -121,29 +121,9 @@ export function GroupedVariantList({ productId }: GroupedVariantListProps) {
       }
     });
 
-    // Sort variants within each group by option2 (size) using SIZE_ORDER
+    // Sort variants within each group by option2 (size) using SIZE_ORDER (case-insensitive)
     Object.values(groups).forEach((group) => {
-      group.variants.sort((a, b) => {
-        const sizeA = a.option2 || a.option1 || "";
-        const sizeB = b.option2 || b.option1 || "";
-
-        const indexA = SIZE_ORDER.indexOf(sizeA);
-        const indexB = SIZE_ORDER.indexOf(sizeB);
-
-        // Both sizes are in the predefined order
-        if (indexA !== -1 && indexB !== -1) {
-          return indexA - indexB;
-        }
-
-        // Only 'a' is in predefined order → 'a' comes first
-        if (indexA !== -1) return -1;
-
-        // Only 'b' is in predefined order → 'b' comes first
-        if (indexB !== -1) return 1;
-
-        // Neither is in predefined order → alphabetical fallback
-        return sizeA.localeCompare(sizeB);
-      });
+      group.variants.sort((a, b) => compareSizes(a.option2 || a.option1 || "", b.option2 || b.option1 || ""));
     });
 
     return Object.values(groups);
