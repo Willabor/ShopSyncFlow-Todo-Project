@@ -35,6 +35,37 @@ export interface ProductForRule {
 
 type Gql = (query: string, variables: Record<string, any>) => Promise<any>;
 
+/**
+ * Where the rules come from: SIZE_CHART_RULES_SOURCE = "shopify" (default; the
+ * live metaobjects, needs the read_metaobjects scope) or "file" (a JSON copy at
+ * SIZE_CHART_RULES_FILE: an array of { vendor_is, type_contains, title_contains,
+ * type_excludes, priority }, each one text or a list). Either way, a rule
+ * source that cannot be read means the block is left out (fail-closed).
+ */
+export function sizeChartRulesSource(): "shopify" | "file" {
+  return process.env.SIZE_CHART_RULES_SOURCE?.trim().toLowerCase() === "file" ? "file" : "shopify";
+}
+
+/** Shown in the app (not only the log) so the editor sees why a chart is missing. */
+export const SIZE_CHART_NOTICE = {
+  "rule-matches": "Size chart left out of the description: the store's size-guide drawer shows the brand chart for this product.",
+  "rules-unreadable": "Size-chart rules could not be read, so the description's size chart was left out (no risk of two charts). Ask ChatDev/Flow to check the rules source.",
+} as const;
+
+async function readRulesFile(): Promise<SizeChartRule[]> {
+  const path = process.env.SIZE_CHART_RULES_FILE?.trim();
+  if (!path) throw new Error("SIZE_CHART_RULES_SOURCE=file but SIZE_CHART_RULES_FILE is not set");
+  const { readFile } = await import("node:fs/promises");
+  const data = JSON.parse(await readFile(path, "utf8"));
+  if (!Array.isArray(data)) throw new Error("size-chart rules file: expected a JSON array");
+  return data.map((r: Record<string, unknown>) =>
+    ruleFromFields(Object.entries(r).map(([key, value]) => ({
+      key,
+      value: value === null || value === undefined ? null : Array.isArray(value) ? JSON.stringify(value) : String(value),
+    }))),
+  );
+}
+
 const CACHE_MS = 5 * 60 * 1000;
 let cache: { at: number; rules: SizeChartRule[] } | null = null;
 
@@ -71,9 +102,15 @@ const RULES_QUERY = `
     }
   }`;
 
-/** Reads all size_chart_rule metaobjects (cached CACHE_MS). Throws if they cannot be read. */
-export async function loadSizeChartRules(gql: Gql, now: number = Date.now()): Promise<SizeChartRule[]> {
+/** Reads all size_chart_rule rules from the configured source (cached CACHE_MS). Throws if they cannot be read. */
+export async function loadSizeChartRules(gql: Gql | null, now: number = Date.now()): Promise<SizeChartRule[]> {
   if (cache && now - cache.at < CACHE_MS) return cache.rules;
+  if (sizeChartRulesSource() === "file") {
+    const fromFile = await readRulesFile();
+    cache = { at: now, rules: fromFile };
+    return fromFile;
+  }
+  if (!gql) throw new Error("no Shopify connection");
   const rules: SizeChartRule[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < 20; page++) {
@@ -126,7 +163,6 @@ export async function descriptionMayHaveChart(
   opts: { typeKnown?: boolean } = {},
 ): Promise<{ allowed: boolean; reason: "no-rule" | "rule-matches" | "rules-unreadable" }> {
   try {
-    if (!gql) throw new Error("no Shopify connection");
     const rules = await loadSizeChartRules(gql);
     return matchesDrawerRule(p, rules, opts)
       ? { allowed: false, reason: "rule-matches" }

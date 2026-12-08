@@ -194,6 +194,10 @@ export default function ProductEditPage() {
         title: data.isUpdate ? "✅ Product Updated on Shopify" : "✅ Product Published to Shopify",
         description: data.message || (data.isUpdate ? "Product successfully updated on Shopify" : "Product successfully published to Shopify"),
       });
+      // Size-guide drawer rule: say why the description went out without its size chart
+      if (data.sizeChartNotice) {
+        toast({ title: "📏 Size chart left out", description: data.sizeChartNotice });
+      }
     },
     onError: (error: Error) => {
       toast({

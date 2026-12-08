@@ -263,6 +263,9 @@ export default function ProductsPage() {
         title: "✅ Published to Shopify",
         description: `Product published successfully as ${data.shopifyProductId ? "draft" : "active"}.`,
       });
+      if (data.sizeChartNotice) {
+        toast({ title: "📏 Size chart left out", description: data.sizeChartNotice });
+      }
     },
     onError: (error: Error) => {
       toast({

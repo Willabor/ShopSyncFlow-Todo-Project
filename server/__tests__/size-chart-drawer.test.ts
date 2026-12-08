@@ -14,8 +14,11 @@ vi.mock("../db", () => ({ db: {}, pool: {} }));
 
 import {
   fieldValues, ruleFromFields, ruleMatches, matchesDrawerRule, loadSizeChartRules, clearSizeChartRuleCache,
-  descriptionMayHaveChart, stripSizeChartBlock, hasSizeChartBlock, type SizeChartRule,
+  descriptionMayHaveChart, stripSizeChartBlock, hasSizeChartBlock, SIZE_CHART_NOTICE, type SizeChartRule,
 } from "../services/size-chart-rules";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ShopifyPublishService } from "../services/shopify-publish.service";
 
 const node = (f: Record<string, string | null>) => ({ fields: Object.entries(f).map(([key, value]) => ({ key, value })) });
@@ -32,7 +35,11 @@ const TABLE = '<table class="size-chart-table">\n<tr><th>Size</th><th>Chest</th>
 const DESC_WITH_BLOCK = `<p>Intro.</p>\n\n<h2>Size &amp; Fit</h2>\n<ul><li>Sizing Guide: Refer to the size chart</li></ul>\n\n<details>\n  <summary><strong>📏 View Size Chart</strong></summary>\n  ${TABLE}\n</details>\n\n<h2>Product Details</h2>\n<p>Cotton tee.</p>`;
 const DESC_WITHOUT_BLOCK = `<p>Intro.</p>\n\n<h2>Size &amp; Fit</h2>\n<ul><li>Sizing Guide: Refer to the size chart</li></ul>\n\n<h2>Product Details</h2>\n<p>Cotton tee.</p>`;
 
-beforeEach(() => clearSizeChartRuleCache());
+beforeEach(() => {
+  clearSizeChartRuleCache();
+  delete process.env.SIZE_CHART_RULES_SOURCE;
+  delete process.env.SIZE_CHART_RULES_FILE;
+});
 
 describe("rule fields and matching (lowercase; type_excludes not contained)", () => {
   it("a field is one text or a JSON list", () => {
@@ -158,5 +165,40 @@ describe("Generate description (Content Studio, type unknown)", () => {
     expect(await descriptionMayHaveChart({ vendor: "Rebel Minds", title: "Tee" }, broken, { typeKnown: false }))
       .toEqual({ allowed: false, reason: "rules-unreadable" });
     expect(await descriptionMayHaveChart({ vendor: "Rebel Minds", title: "Tee" }, null)).toEqual({ allowed: false, reason: "rules-unreadable" });
+  });
+});
+
+describe("the rules source can be switched (SIZE_CHART_RULES_SOURCE)", () => {
+  it("file: a JSON copy of the rules, no Shopify call", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rules-"));
+    const file = join(dir, "rules.json");
+    writeFileSync(file, JSON.stringify([{ vendor_is: "Rebel Minds", type_contains: ["T-Shirts"], type_excludes: "kids", priority: 10 }]));
+    process.env.SIZE_CHART_RULES_SOURCE = "file";
+    process.env.SIZE_CHART_RULES_FILE = file;
+    const gql = vi.fn();
+    expect(await descriptionMayHaveChart({ vendor: "Rebel Minds", productType: "T-Shirts", title: "x" }, gql))
+      .toEqual({ allowed: false, reason: "rule-matches" });
+    expect(gql).not.toHaveBeenCalled();
+  });
+  it("file source set but the file is missing: fail-closed", async () => {
+    process.env.SIZE_CHART_RULES_SOURCE = "file";
+    process.env.SIZE_CHART_RULES_FILE = "/nonexistent/rules.json";
+    expect(await descriptionMayHaveChart({ vendor: "Roku Studio", productType: "T-Shirts", title: "x" }, vi.fn()))
+      .toEqual({ allowed: false, reason: "rules-unreadable" });
+  });
+});
+
+describe("the app shows why the chart is missing (not only the log)", () => {
+  const service = new ShopifyPublishService() as any;
+  it("rules unreadable (today: no read_metaobjects scope) -> notice for the editor", async () => {
+    service.makeGraphQLRequest = vi.fn().mockRejectedValue(new Error("Access denied for metaobjects field. Required access: read_metaobjects"));
+    const r = await service.descriptionForShopifyWithNotice({ title: "Tee", vendor: "Roku Studio", description: DESC_WITH_BLOCK }, "T-Shirts");
+    expect(r.html).toBe(DESC_WITHOUT_BLOCK);
+    expect(r.sizeChartNotice).toBe(SIZE_CHART_NOTICE["rules-unreadable"]);
+  });
+  it("no block or chart allowed -> no notice", async () => {
+    service.makeGraphQLRequest = vi.fn().mockResolvedValue(page(RULES));
+    const r = await service.descriptionForShopifyWithNotice({ title: "Tee", vendor: "Roku Studio", description: DESC_WITH_BLOCK }, "T-Shirts");
+    expect(r).toEqual({ html: DESC_WITH_BLOCK });
   });
 });

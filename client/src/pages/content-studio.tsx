@@ -1916,10 +1916,10 @@ function AIGeneratorPanel({
       }
 
       const data = await response.json();
-      return { description: data.description, provider: data.provider };
+      return { description: data.description, provider: data.provider, sizeChartNotice: data.sizeChartNotice as string | undefined };
     },
     onSuccess: (result) => {
-      const { description, provider } = result;
+      const { description, provider, sizeChartNotice } = result;
       // Strip ALL markdown code fences that AI may include (```html, ```, etc.)
       const cleanDesc = description
         ?.replace(/^\s*```\w*\s*\n?/i, '')
@@ -1931,6 +1931,10 @@ function AIGeneratorPanel({
         title: `Description Generated via ${providerLabel}`,
         description: "SEO-optimized HTML description ready!",
       });
+      // Size-guide drawer rule: say why the description has no size chart
+      if (sizeChartNotice) {
+        toast({ title: "📏 No size chart in the description", description: sizeChartNotice });
+      }
     },
     onError: (error: Error) => {
       toast({
