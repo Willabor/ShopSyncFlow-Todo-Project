@@ -13,6 +13,9 @@
  *   priority        which chart the drawer shows; not used for "matches or not"
  * A field may be one text value or a JSON list of values; an empty field does
  * not constrain. A rule with no vendor, type or title condition is ignored.
+ * A rule counts only if it is ACTIVE and its chart is set (Speedy #27302): the
+ * drawer reads ACTIVE entries only, so stripping on a DRAFT rule or a rule
+ * with no chart would leave the page with zero charts.
  *
  * Fail-closed (Speedy + ChatDev, #27297-27299): if the rules cannot be read,
  * the chart block is LEFT OUT for every product. A missing description chart
@@ -25,6 +28,8 @@ export interface SizeChartRule {
   titleContains: string[];
   typeExcludes: string[];
   priority: number;
+  /** ACTIVE (or no publishable capability) and the chart reference is set */
+  live: boolean;
 }
 
 export interface ProductForRule {
@@ -39,7 +44,8 @@ type Gql = (query: string, variables: Record<string, any>) => Promise<any>;
  * Where the rules come from: SIZE_CHART_RULES_SOURCE = "shopify" (default; the
  * live metaobjects, needs the read_metaobjects scope) or "file" (a JSON copy at
  * SIZE_CHART_RULES_FILE: an array of { vendor_is, type_contains, title_contains,
- * type_excludes, priority }, each one text or a list). Either way, a rule
+ * type_excludes, priority, chart, status? }, each one text or a list; a rule
+ * without a chart, or with status other than ACTIVE, does not count). Either way, a rule
  * source that cannot be read means the block is left out (fail-closed).
  */
 export function sizeChartRulesSource(): "shopify" | "file" {
@@ -59,10 +65,13 @@ async function readRulesFile(): Promise<SizeChartRule[]> {
   const data = JSON.parse(await readFile(path, "utf8"));
   if (!Array.isArray(data)) throw new Error("size-chart rules file: expected a JSON array");
   return data.map((r: Record<string, unknown>) =>
-    ruleFromFields(Object.entries(r).map(([key, value]) => ({
-      key,
-      value: value === null || value === undefined ? null : Array.isArray(value) ? JSON.stringify(value) : String(value),
-    }))),
+    ruleFromFields(
+      Object.entries(r).filter(([key]) => key !== "status").map(([key, value]) => ({
+        key,
+        value: value === null || value === undefined ? null : Array.isArray(value) ? JSON.stringify(value) : String(value),
+      })),
+      (r.status as string | undefined) ?? null,
+    ),
   );
 }
 
@@ -82,10 +91,12 @@ export function fieldValues(value: unknown): string[] {
   return list.map((v) => String(v ?? "").trim().toLowerCase()).filter(Boolean);
 }
 
-export function ruleFromFields(fields: Array<{ key: string; value: string | null }>): SizeChartRule {
+export function ruleFromFields(fields: Array<{ key: string; value: string | null }>, status?: string | null): SizeChartRule {
   const get = (k: string) => fields.find((f) => f.key === k)?.value ?? null;
   const priority = Number(get("priority"));
+  const active = status === undefined || status === null || String(status).toUpperCase() === "ACTIVE";
   return {
+    live: active && !!get("chart")?.trim(),
     vendorIs: fieldValues(get("vendor_is")),
     typeContains: fieldValues(get("type_contains")),
     titleContains: fieldValues(get("title_contains")),
@@ -97,7 +108,7 @@ export function ruleFromFields(fields: Array<{ key: string; value: string | null
 const RULES_QUERY = `
   query SizeChartRules($cursor: String) {
     metaobjects(type: "size_chart_rule", first: 250, after: $cursor) {
-      nodes { fields { key value } }
+      nodes { capabilities { publishable { status } } fields { key value } }
       pageInfo { hasNextPage endCursor }
     }
   }`;
@@ -117,7 +128,7 @@ export async function loadSizeChartRules(gql: Gql | null, now: number = Date.now
     const data = await gql(RULES_QUERY, { cursor });
     const conn = data?.metaobjects;
     if (!conn || !Array.isArray(conn.nodes)) throw new Error("size_chart_rule: unexpected response (no metaobjects)");
-    for (const node of conn.nodes) rules.push(ruleFromFields(node?.fields ?? []));
+    for (const node of conn.nodes) rules.push(ruleFromFields(node?.fields ?? [], node?.capabilities?.publishable?.status ?? null));
     if (!conn.pageInfo?.hasNextPage) break;
     cursor = conn.pageInfo.endCursor;
   }
@@ -138,6 +149,7 @@ const lc = (s?: string | null) => (s ?? "").trim().toLowerCase();
  */
 export function ruleMatches(rule: SizeChartRule, p: ProductForRule, opts: { typeKnown?: boolean } = {}): boolean {
   const typeKnown = opts.typeKnown !== false;
+  if (!rule.live) return false;
   if (!rule.vendorIs.length && !rule.typeContains.length && !rule.titleContains.length) return false;
   const vendor = lc(p.vendor), type = lc(p.productType), title = lc(p.title);
   if (rule.vendorIs.length && !rule.vendorIs.includes(vendor)) return false;

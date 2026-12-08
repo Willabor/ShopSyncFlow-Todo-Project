@@ -21,7 +21,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ShopifyPublishService } from "../services/shopify-publish.service";
 
-const node = (f: Record<string, string | null>) => ({ fields: Object.entries(f).map(([key, value]) => ({ key, value })) });
+const CHART = "gid://shopify/Metaobject/734687297768";
+const node = (f: Record<string, string | null>, status: string | null = "ACTIVE") => ({
+  capabilities: { publishable: { status } },
+  fields: Object.entries({ chart: CHART, ...f }).map(([key, value]) => ({ key, value })),
+});
 const page = (nodes: any[], next: string | null = null) => ({ metaobjects: { nodes, pageInfo: { hasNextPage: !!next, endCursor: next } } });
 
 // Rules shaped like the store's (Rebel Minds men's tees; Jordan Craig men's tops; WaiMea jeans)
@@ -65,7 +69,7 @@ describe("rule fields and matching (lowercase; type_excludes not contained)", ()
   });
   it("a brand with no rule never matches; a rule with no condition is ignored", () => {
     expect(matchesDrawerRule({ vendor: "Roku Studio", productType: "T-Shirts", title: "x" }, rules)).toBe(false);
-    const empty: SizeChartRule = { vendorIs: [], typeContains: [], titleContains: [], typeExcludes: ["kids"], priority: 0 };
+    const empty: SizeChartRule = { vendorIs: [], typeContains: [], titleContains: [], typeExcludes: ["kids"], priority: 0, live: true };
     expect(ruleMatches(empty, { vendor: "Any", productType: "Shirts", title: "x" })).toBe(false);
   });
   it("type unknown (Content Studio): type conditions count as met", () => {
@@ -172,7 +176,7 @@ describe("the rules source can be switched (SIZE_CHART_RULES_SOURCE)", () => {
   it("file: a JSON copy of the rules, no Shopify call", async () => {
     const dir = mkdtempSync(join(tmpdir(), "rules-"));
     const file = join(dir, "rules.json");
-    writeFileSync(file, JSON.stringify([{ vendor_is: "Rebel Minds", type_contains: ["T-Shirts"], type_excludes: "kids", priority: 10 }]));
+    writeFileSync(file, JSON.stringify([{ vendor_is: "Rebel Minds", type_contains: ["T-Shirts"], type_excludes: "kids", priority: 10, chart: CHART }]));
     process.env.SIZE_CHART_RULES_SOURCE = "file";
     process.env.SIZE_CHART_RULES_FILE = file;
     const gql = vi.fn();
@@ -200,5 +204,24 @@ describe("the app shows why the chart is missing (not only the log)", () => {
     service.makeGraphQLRequest = vi.fn().mockResolvedValue(page(RULES));
     const r = await service.descriptionForShopifyWithNotice({ title: "Tee", vendor: "Roku Studio", description: DESC_WITH_BLOCK }, "T-Shirts");
     expect(r).toEqual({ html: DESC_WITH_BLOCK });
+  });
+});
+
+describe("a rule counts only if ACTIVE and its chart is set (mirrors the drawer)", () => {
+  const p = { vendor: "Rebel Minds", productType: "Men-Tops-T-Shirts", title: "Lovesickness Tee" };
+  // Speedy's real rule (rebel-minds-men-tees), single-text fields
+  const real = { rule_name: "Rebel Minds — men's tees", vendor_is: "Rebel Minds", type_contains: "Men-Tops-T-Shirts", title_contains: null, type_excludes: "Women", priority: "90" };
+  it("ACTIVE with a chart: matches", async () => {
+    expect(await descriptionMayHaveChart(p, vi.fn().mockResolvedValue(page([node(real)])))).toEqual({ allowed: false, reason: "rule-matches" });
+  });
+  it("DRAFT: does not count (the drawer shows nothing, so the description keeps its chart)", async () => {
+    expect(await descriptionMayHaveChart(p, vi.fn().mockResolvedValue(page([node(real, "DRAFT")])))).toEqual({ allowed: true, reason: "no-rule" });
+  });
+  it("chart null: does not count", async () => {
+    expect(await descriptionMayHaveChart(p, vi.fn().mockResolvedValue(page([node({ ...real, chart: null })])))).toEqual({ allowed: true, reason: "no-rule" });
+  });
+  it("type_excludes 'Women' on the real rule", async () => {
+    expect(await descriptionMayHaveChart({ ...p, productType: "Women-Tops-T-Shirts" }, vi.fn().mockResolvedValue(page([node(real)]))))
+      .toEqual({ allowed: true, reason: "no-rule" });
   });
 });
