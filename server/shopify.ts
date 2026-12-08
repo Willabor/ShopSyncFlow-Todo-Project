@@ -2,6 +2,7 @@ import { shopifyApi, ApiVersion, LogSeverity } from "@shopify/shopify-api";
 import { createAdminApiClient } from "@shopify/admin-api-client";
 import { storage } from "./storage";
 import type { Product, ShopifyStore } from "@shared/schema";
+import { descriptionMayHaveChart, hasSizeChartBlock, stripSizeChartBlock } from "./services/size-chart-rules";
 
 // Helper function to verify webhook HMAC (Shopify sends base64 digest only)
 function verifyWebhookSignature(rawBody: string | Buffer, signature: string, secret: string): boolean {
@@ -165,9 +166,23 @@ export class ShopifyService {
       const client = this.getAdminClient(store);
 
       // Prepare GraphQL ProductInput (using proper GraphQL structure, not REST API)
+      // Size-guide drawer rule: no ShopSyncFlow chart block when the drawer shows the brand chart
+      let descriptionHtml = product.description || "";
+      if (hasSizeChartBlock(descriptionHtml)) {
+        const decision = await descriptionMayHaveChart(
+          { vendor: product.vendor, productType: product.category, title: product.title },
+          async (query, variables) => {
+            const r: any = await client.request(query, { variables });
+            if (r?.errors) throw new Error(`GraphQL errors: ${JSON.stringify(r.errors).slice(0, 200)}`);
+            return r?.data;
+          },
+        );
+        if (!decision.allowed) descriptionHtml = stripSizeChartBlock(descriptionHtml);
+      }
+
       const productInput: any = {
         title: product.title,
-        descriptionHtml: product.description || "",
+        descriptionHtml,
         vendor: product.vendor,
         productType: product.category || "", // Internal category as product_type
         status: "ACTIVE",

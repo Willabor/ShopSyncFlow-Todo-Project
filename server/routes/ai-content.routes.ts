@@ -8,6 +8,17 @@ import * as yoastAnalysisService from "../services/yoast-analysis.service.js";
 import * as bulletPointGenerator from "../services/bullet-point-generator.service.js";
 import { geminiModel } from "../services/ai/gemini-model.js";
 import { callBackupText, callBackupVision, isGeminiQuotaError, verifyBackup } from "../utils/ai-backup.js";
+import { descriptionMayHaveChart } from "../services/size-chart-rules.js";
+
+/** Shopify GraphQL for the size_chart_rule read; null if Shopify is not configured (= rules unreadable). */
+async function sizeChartRulesGql() {
+  try {
+    const { shopifyPublishService } = await import("../services/shopify-publish.service.js");
+    return (query: string, variables: Record<string, any>) => shopifyPublishService.shopifyGraphQL(query, variables);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Backup AI when Gemini hits a quota / rate limit / overload: OpenAI
@@ -395,6 +406,23 @@ export function registerAiContentRoutes(
         } catch (sizeChartError) {
           console.warn('⚠️  Failed to fetch size chart (non-fatal):', sizeChartError);
           // Continue without size data
+        }
+      }
+
+      // Size-guide drawer rule (Willabor 2026-12-08): when the store's drawer shows the
+      // brand chart, the description gets no chart block of its own. The Shopify
+      // type is not chosen yet here, so type conditions count as met (fail-closed);
+      // the exact match runs again when the product goes to Shopify.
+      if (sizeData?.sizeChartTable || sizeData?.sizeChartUrl) {
+        const decision = await descriptionMayHaveChart(
+          { vendor: brandData?.name || req.body.brand || null, title: req.body.productName || req.body.selectedTitle || null },
+          await sizeChartRulesGql(),
+          { typeKnown: false },
+        );
+        if (!decision.allowed) {
+          console.log(`📏 Size chart block left out (${decision.reason}): the size-guide drawer covers this product`);
+          delete sizeData.sizeChartTable;
+          delete sizeData.sizeChartUrl;
         }
       }
 

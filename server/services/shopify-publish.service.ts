@@ -21,6 +21,7 @@ import { eq, and, inArray, sql, isNotNull } from "drizzle-orm";
 import * as fs from "fs";
 import * as path from "path";
 import { compareSizes, normalizeSize, normalizeOptionValues } from "../../shared/size-utils";
+import { descriptionMayHaveChart, hasSizeChartBlock, stripSizeChartBlock } from "./size-chart-rules";
 
 interface ShopifyProductInput {
   title: string;
@@ -139,6 +140,30 @@ export class ShopifyPublishService {
     }
 
     return result.data as T;
+  }
+
+  /** Admin GraphQL, for callers outside this service (size_chart_rule read). */
+  shopifyGraphQL<T = any>(query: string, variables: Record<string, any>): Promise<T> {
+    return this.makeGraphQLRequest<T>(query, variables);
+  }
+
+  /**
+   * The description as it goes to Shopify. If a size-guide drawer rule matches
+   * the product (or the rules cannot be read), ShopSyncFlow's own "View Size
+   * Chart" block is removed, so a stale app copy never puts a second chart
+   * back on the page (Willabor 2026-12-08). The rules are read only when the
+   * description has the block.
+   */
+  async descriptionForShopify(product: Pick<Product, "description" | "vendor" | "title">, productType: string | null | undefined): Promise<string> {
+    const html = product.description || "";
+    if (!hasSizeChartBlock(html)) return html;
+    const decision = await descriptionMayHaveChart(
+      { vendor: product.vendor, productType, title: product.title },
+      (q, v) => this.makeGraphQLRequest(q, v),
+    );
+    if (decision.allowed) return html;
+    console.log(`[size-chart] chart block left out of the description (${decision.reason}): ${product.title}`);
+    return stripSizeChartBlock(html);
   }
 
   /**
@@ -423,7 +448,7 @@ export class ShopifyPublishService {
       // Prepare Shopify product data (inventory_quantity set to 0 — per-location handled via GraphQL after create)
       const shopifyProduct: ShopifyProductInput = {
         title: product.title,
-        body_html: product.description || "",
+        body_html: await this.descriptionForShopify(product, product.productType),
         vendor: product.vendor,
         product_type: product.productType || undefined,
         tags: this.mergeTags(product),
@@ -508,7 +533,7 @@ export class ShopifyPublishService {
       // Prepare Shopify update payload (inventory_quantity set to 0 — per-location handled via GraphQL)
       const shopifyProduct: ShopifyProductInput = {
         title: product.title,
-        body_html: product.description || "",
+        body_html: await this.descriptionForShopify(product, product.productType),
         vendor: product.vendor,
         product_type: product.productType || undefined,
         tags: this.mergeTags(product),
