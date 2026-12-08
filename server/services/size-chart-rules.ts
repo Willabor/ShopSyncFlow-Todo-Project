@@ -76,6 +76,7 @@ async function readRulesFile(): Promise<SizeChartRule[]> {
 }
 
 const CACHE_MS = 5 * 60 * 1000;
+const MAX_PAGES = 20; // 250 rules a page
 let cache: { at: number; rules: SizeChartRule[] } | null = null;
 
 /** One metaobject field value -> lowercase, trimmed, non-empty values. */
@@ -124,14 +125,17 @@ export async function loadSizeChartRules(gql: Gql | null, now: number = Date.now
   if (!gql) throw new Error("no Shopify connection");
   const rules: SizeChartRule[] = [];
   let cursor: string | null = null;
-  for (let page = 0; page < 20; page++) {
+  let complete = false;
+  for (let page = 0; page < MAX_PAGES; page++) {
     const data = await gql(RULES_QUERY, { cursor });
     const conn = data?.metaobjects;
     if (!conn || !Array.isArray(conn.nodes)) throw new Error("size_chart_rule: unexpected response (no metaobjects)");
     for (const node of conn.nodes) rules.push(ruleFromFields(node?.fields ?? [], node?.capabilities?.publishable?.status ?? null));
-    if (!conn.pageInfo?.hasNextPage) break;
+    if (!conn.pageInfo?.hasNextPage) { complete = true; break; }
     cursor = conn.pageInfo.endCursor;
   }
+  // A partial rule list could miss a matching rule and keep a second chart: fail-closed (ChatDev review nit 1)
+  if (!complete) throw new Error(`size_chart_rule: more than ${MAX_PAGES * 250} rules, list incomplete`);
   cache = { at: now, rules };
   return rules;
 }

@@ -90,6 +90,11 @@ describe("rules are read live (no hard-coded brands)", () => {
     await loadSizeChartRules(gql, 1000 + 60_000);
     expect(gql).toHaveBeenCalledTimes(2);
   });
+  it("more pages than the limit: the read fails (fail-closed), not a silent partial list", async () => {
+    const gql = vi.fn().mockResolvedValue(page([RULES[0]], "next"));
+    await expect(loadSizeChartRules(gql, 5000)).rejects.toThrow(/list incomplete/);
+    expect(gql).toHaveBeenCalledTimes(20);
+  });
   it("a new brand's rule applies on the next read, no code change", async () => {
     const gql = vi.fn().mockResolvedValue(page([node({ vendor_is: "Brand New Co", type_contains: "Shirts" })]));
     const d = await descriptionMayHaveChart({ vendor: "Brand New Co", productType: "Shirts", title: "x" }, gql);
