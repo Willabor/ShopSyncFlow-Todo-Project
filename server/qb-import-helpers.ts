@@ -5,7 +5,7 @@
  * for automated variant creation.
  */
 
-import { sortSizesByOrder } from '../shared/size-utils.js';
+import { sortSizesByOrder, normalizeSize } from '../shared/size-utils.js';
 
 /**
  * Extract color from product title
@@ -119,7 +119,7 @@ export function parseQBRow(row: any): QBVariantData {
 
   return {
     sku: row['Item Number']?.toString().trim() || '',
-    size: row['Size']?.toString().trim() || '',
+    size: normalizeSize(row['Size']?.toString().trim() || ''),  // QB has "34W X 32L"; the store uses "34W x 32L"
     price: price.toFixed(2),
     cost: cost.toFixed(2),
     inventoryQuantity: sumInventoryColumns(row),

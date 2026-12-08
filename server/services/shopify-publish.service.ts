@@ -20,7 +20,7 @@ import { db } from "../db";
 import { eq, and, inArray, sql, isNotNull } from "drizzle-orm";
 import * as fs from "fs";
 import * as path from "path";
-import { SIZE_ORDER } from "../../shared/size-utils";
+import { compareSizes, normalizeSize, normalizeOptionValues } from "../../shared/size-utils";
 
 interface ShopifyProductInput {
   title: string;
@@ -740,29 +740,11 @@ export class ShopifyPublishService {
     options: ProductOption[],
     inventoryTotals: Record<string, number> = {}
   ): ShopifyProductInput["variants"] {
-    // Sort variants by option2 (Size) using predefined SIZE_ORDER
+    // Sort variants by option2 (Size) using predefined SIZE_ORDER (case-insensitive)
     // This ensures Shopify displays variants in the correct size order
-    const sortedVariants = [...variants].sort((a, b) => {
-      const sizeA = a.option2 || a.option1 || "";
-      const sizeB = b.option2 || b.option1 || "";
-
-      const indexA = SIZE_ORDER.indexOf(sizeA);
-      const indexB = SIZE_ORDER.indexOf(sizeB);
-
-      // Both sizes are in the predefined order
-      if (indexA !== -1 && indexB !== -1) {
-        return indexA - indexB;
-      }
-
-      // Only 'a' is in predefined order → 'a' comes first
-      if (indexA !== -1) return -1;
-
-      // Only 'b' is in predefined order → 'b' comes first
-      if (indexB !== -1) return 1;
-
-      // Neither is in predefined order → alphabetical fallback
-      return sizeA.localeCompare(sizeB);
-    });
+    const sortedVariants = [...variants].sort((a, b) =>
+      compareSizes(a.option2 || a.option1 || "", b.option2 || b.option1 || "")
+    );
 
     return sortedVariants.map((variant) => {
       // Set inventory_quantity to 0 on create — per-location quantities are set
@@ -773,9 +755,10 @@ export class ShopifyPublishService {
         price: variant.price || "0.00",
         inventory_quantity: 0,
         inventory_management: "shopify",
-        option1: variant.option1 || undefined,
-        option2: variant.option2 || undefined,
-        option3: variant.option3 || undefined,
+        // Small x for jean sizes even when the app's own row is a stale "34W X 32L"
+        option1: normalizeSize(variant.option1) || undefined,
+        option2: normalizeSize(variant.option2) || undefined,
+        option3: normalizeSize(variant.option3) || undefined,
       };
 
       // Add optional fields if they exist
@@ -846,27 +829,10 @@ export class ShopifyPublishService {
     const sortedOptions = options.sort((a, b) => a.position - b.position);
 
     return sortedOptions.map((option) => {
-      // For Size option, sort values using SIZE_ORDER
-      let values = option.values;
+      // Jean sizes in small x (same rule as the variants); Size values sorted by SIZE_ORDER
+      let values = normalizeOptionValues(option.values);
       if (option.name === 'Size' && values && values.length > 0) {
-        values = [...values].sort((a, b) => {
-          const indexA = SIZE_ORDER.indexOf(a);
-          const indexB = SIZE_ORDER.indexOf(b);
-
-          // Both sizes are in the predefined order
-          if (indexA !== -1 && indexB !== -1) {
-            return indexA - indexB;
-          }
-
-          // Only 'a' is in predefined order → 'a' comes first
-          if (indexA !== -1) return -1;
-
-          // Only 'b' is in predefined order → 'b' comes first
-          if (indexB !== -1) return 1;
-
-          // Neither is in predefined order → alphabetical fallback
-          return a.localeCompare(b);
-        });
+        values = [...values].sort(compareSizes);
       }
 
       return {
@@ -890,10 +856,11 @@ export class ShopifyPublishService {
         const localVariant = localVariants[i];
 
         // Find matching Shopify variant by option values
+        // Compare in small x: Shopify now has "34W x 32L", a stale app row may say "34W X 32L"
         const shopifyVariant = shopifyVariants.find(sv =>
-          sv.option1 === localVariant.option1 &&
-          sv.option2 === localVariant.option2 &&
-          sv.option3 === localVariant.option3
+          normalizeSize(sv.option1) === normalizeSize(localVariant.option1) &&
+          normalizeSize(sv.option2) === normalizeSize(localVariant.option2) &&
+          normalizeSize(sv.option3) === normalizeSize(localVariant.option3)
         );
 
         if (shopifyVariant) {

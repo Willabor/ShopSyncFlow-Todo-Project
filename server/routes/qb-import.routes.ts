@@ -9,6 +9,7 @@ import path from "path";
 import fs from "fs";
 import xlsx from "xlsx";
 import { extractColorFromTitle, sortSizes, validateQBRow, parseQBRow, type QBVariantData } from "../qb-import-helpers.js";
+import { normalizeSize } from "@shared/size-utils";
 import { syncTenant, getSyncStatus } from "../sync/sync.service.js";
 
 export function registerQbImportRoutes(
@@ -696,7 +697,8 @@ export function registerQbImportRoutes(
 
       // Extract unique colors and sizes from filtered items
       const colors = [...new Set(qbItems.map(i => i.attribute).filter(Boolean))] as string[];
-      const sizes = [...new Set(qbItems.map(i => i.size).filter(Boolean))] as string[];
+      // QB has "34W X 32L"; the store uses "34W x 32L" (Willabor 2026-12-07)
+      const sizes = [...new Set(qbItems.map(i => normalizeSize(i.size)).filter(Boolean))] as string[];
 
       // Sort sizes in logical order
       const sizeOrder = ['XXS', 'XS', 'S', 'Small', 'M', 'Medium', 'L', 'Large', 'XL', 'X-Large', 'XXL', 'XX-Large', 'XXXL', 'XXX-Large', '2XL', '3XL', '4XL', '5XL'];
@@ -745,7 +747,7 @@ export function registerQbImportRoutes(
       for (const qbItem of qbItems) {
         // Build option values
         const option1 = qbItem.attribute || null;
-        const option2 = qbItem.size || null;
+        const option2 = normalizeSize(qbItem.size) || null;
 
         // Create variant with actual QB inventory quantity
         const totalQty = parseInt(qbItem.totalQuantity || '0', 10);
