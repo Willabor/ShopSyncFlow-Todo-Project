@@ -28,6 +28,9 @@ interface KeywordComparison {
 }
 
 /** Why a tested keyword cannot be the focus keyword (null = it can). */
+/** Shown when no tested keyword can be suggested (recommended ''): no "Use This", the field stays as it is. */
+export const NO_SUGGESTION_TEXT = "No reliable keyword found. Type the focus keyword yourself.";
+
 export function excludedLabel(v: { excluded?: KeywordComparison['excluded']; mergedWith?: string }): string | null {
   switch (v.excluded) {
     case 'bare-brand': return 'Not used: brand name only';
@@ -333,7 +336,14 @@ export function KeywordResearchPanel({
             </div>
           )}
 
-          {suggestMutation.data && (
+          {suggestMutation.data && !suggestMutation.data.focusKeyword?.trim() && (
+            <div className="p-4 rounded-lg border border-dashed" data-testid="no-keyword-suggestion">
+              <p className="text-sm font-semibold">{NO_SUGGESTION_TEXT}</p>
+              <p className="text-sm text-muted-foreground">{suggestMutation.data.reasoning}</p>
+            </div>
+          )}
+
+          {suggestMutation.data && !!suggestMutation.data.focusKeyword?.trim() && (
             <div className="space-y-2">
               <div className="p-6 bg-primary/5 rounded-lg border-2 border-primary">
                 <div className="flex items-center justify-between mb-4">
@@ -538,7 +548,7 @@ export function KeywordResearchPanel({
             <div className="p-3 bg-muted rounded-md">
               <p className="text-sm text-muted-foreground">
                 Analyzed {compareMutation.data.variations.length} variations.
-                Top result: <span className="font-semibold text-foreground">{compareMutation.data.recommended}</span>
+                Top result: <span className="font-semibold text-foreground">{compareMutation.data.recommended || 'none'}</span>
                 {compareMutation.data.trendsUnavailable || compareMutation.data.recommendedScore === null
                   ? ' (no data)'
                   : compareMutation.data.variations.some((v) => typeof v.monthlySearches === 'number')

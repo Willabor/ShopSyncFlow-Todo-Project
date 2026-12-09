@@ -7,8 +7,12 @@
  *  (b) "no data" from Planner is UNKNOWN (null), never 0, and never wins on volume;
  *  (c) only candidates that name the product type are compared, so one short
  *      brand word is never ranked against long-tail terms;
- *  plus: a keyword whose numbers are identical to a different keyword's is a
- *  close variant Planner folded together (thrds = threads) and is not used;
+ *  plus: close variants Planner folded together (boys jeans = boy jeans,
+ *  thrds = threads) show identical numbers. Only texts that are close (same
+ *  words after singular/brand removal, or the brand word swapped) AND have
+ *  identical numbers form a group; ONE member of the group is kept and only
+ *  the others are marked "merged-variant" (ChatDev R1, review of 33e23e4).
+ *  Different words with equal bucket numbers (210 / 210) are not a merge;
  *  and a keyword naming another division (mens on a Boys product) is not used.
  *
  * Pure functions, no API calls - the caller passes the Planner results in.
@@ -149,6 +153,17 @@ function sameNumbers(a: PlannerMetric, b: PlannerMetric): boolean {
   );
 }
 
+/** Close texts: same singular words without the brand, or one word swapped where one side is the brand. */
+function closeTexts(a: string, b: string, brandWords: Set<string>): boolean {
+  const isBrand = (w: string) => brandWords.has(w) || brandWords.has(w + "s");
+  const ra = words(a), rb = words(b);
+  const nb = (ws: string[]) => ws.filter((w) => !isBrand(w)).map(singular).join(" ");
+  if (nb(ra) === nb(rb)) return true;
+  if (ra.length !== rb.length) return false;
+  const diff = ra.map((_, i) => i).filter((i) => singular(ra[i]) !== singular(rb[i]));
+  return diff.length === 1 && (isBrand(ra[diff[0]]) || isBrand(rb[diff[0]]));
+}
+
 /**
  * Score the tested keywords (seeds) with Planner's results and pick the focus keyword.
  * `ideas` may hold more than the seeds (Planner adds its own ideas); those are only
@@ -166,6 +181,21 @@ export function chooseFocusKeyword(
     const k = normalizeKeyword(i.keyword);
     if (k && !byText.has(k)) byText.set(k, i);
   }
+
+  const seedKeys = seeds.map(normalizeKeyword);
+  const isBrand = (w: string) => brandWords.has(w) || brandWords.has(w + "s");
+  const keepRank = (text: string) => {
+    const ws = words(text);
+    const kept = ws.filter((w) => types.has(singular(w)) || isTypeWord(w) || divisionOfWord(w)).length;
+    const seedIdx = seedKeys.indexOf(normalizeKeyword(text));
+    // more type/division words, no brand word, a seed, earlier seed, shorter
+    return [-kept, ws.some(isBrand) ? 1 : 0, seedIdx < 0 ? 1 : 0, seedIdx < 0 ? 1e9 : seedIdx, text.length];
+  };
+  const better = (a: string, b: string) => {
+    const ra = keepRank(a), rb = keepRank(b);
+    for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] < rb[i];
+    return false;
+  };
 
   const seen = new Set<string>();
   const variations: ScoredKeyword[] = [];
@@ -188,12 +218,16 @@ export function chooseFocusKeyword(
     else if (!hasType || ws.length < 2) scored.excluded = "no-product-type";
     else if (otherDivision) scored.excluded = "other-division";
     else if (!scored.noData && scored.monthlySearches > 0) {
+      // The folded group: close texts with identical numbers. Keep the best one.
+      let keeper = seed;
       for (const [k, other] of byText) {
-        if (k !== key && !other.noData && sameNumbers(other, scored)) {
-          scored.excluded = "merged-variant";
-          scored.mergedWith = other.keyword;
-          break;
-        }
+        if (k === key || other.noData || !sameNumbers(other, scored)) continue;
+        if (!closeTexts(seed, other.keyword, brandWords)) continue;
+        if (better(other.keyword, keeper)) keeper = other.keyword;
+      }
+      if (keeper !== seed) {
+        scored.excluded = "merged-variant";
+        scored.mergedWith = keeper;
       }
     }
     variations.push(scored);

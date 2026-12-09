@@ -178,6 +178,26 @@ describe("C8 + C9 KeywordResearchPanel", () => {
     expect(await screen.findByText("No data (unknown, not 0)")).toBeInTheDocument();
     expect(screen.queryByText(/Search Interest: 0%/)).not.toBeInTheDocument();
   });
+
+  it("R2: an empty suggestion shows 'No reliable keyword found' and no 'Use This'", async () => {
+    const { NO_SUGGESTION_TEXT } = await import("@/components/keyword-research-panel");
+    const reason = "No tested keyword names the product type; nothing reliable to suggest.";
+    fetchMock.mockImplementation(async (url: string) => {
+      const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } });
+      if (url === "/api/keywords/suggest") return json({ focusKeyword: "", confidence: "low", reasoning: reason });
+      if (url === "/api/keywords/compare") {
+        return json({ original: "x", variations: [], recommended: "", recommendedScore: null, reason });
+      }
+      return json(null);
+    });
+    const onSelect = vi.fn();
+    renderPanel(onSelect);
+    fireEvent.click(screen.getByText("Run Full Analysis"));
+    expect(await screen.findByText(NO_SUGGESTION_TEXT)).toBeInTheDocument();
+    expect(screen.getByTestId("no-keyword-suggestion")).toHaveTextContent(reason);
+    expect(screen.queryByText("Use This")).not.toBeInTheDocument();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
 });
 
 describe("C6 excluded keywords are explained", () => {

@@ -111,6 +111,57 @@ describe("close-variant guard", () => {
     expect(r.recommended).toBe("boys tee");
     expect(r.confidence).toBe("medium");
   });
+
+  // ChatDev R1 probes on 33e23e4: both members of a folded pair were marked.
+  const BID = { competitionIndex: 100, lowTopPageBid: 410_000, highTopPageBid: 1_200_000 };
+
+  it("P1: boys jeans / boy jeans fold together - ONE is kept and wins", () => {
+    const r = chooseFocusKeyword(
+      ["boys jeans", "boy jeans", "stacked jeans"],
+      [
+        { keyword: "boys jeans", monthlySearches: 40_500, ...BID },
+        { keyword: "boy jeans", monthlySearches: 40_500, ...BID },
+        { keyword: "stacked jeans", monthlySearches: 33_100, competitionIndex: 100 },
+      ],
+      opts,
+    );
+    expect(r.recommended).toBe("boys jeans");
+    expect(r.recommendedScore).toBe(40_500);
+    const v = (k: string) => r.variations.find((x) => x.keyword === k)!;
+    expect(v("boys jeans").excluded).toBeUndefined();
+    expect(v("boy jeans")).toMatchObject({ excluded: "merged-variant", mergedWith: "boys jeans" });
+    expect(v("stacked jeans").excluded).toBeUndefined();
+  });
+
+  it("P2: different words with the same bucket (210 / 210) are NOT a merge", () => {
+    const r = chooseFocusKeyword(
+      ["boys ripped jeans", "boys stacked jeans"],
+      [
+        { keyword: "boys ripped jeans", monthlySearches: 210, competitionIndex: 0 },
+        { keyword: "boys stacked jeans", monthlySearches: 210, competitionIndex: 0 },
+      ],
+      opts,
+    );
+    expect(r.variations.every((x) => x.excluded === undefined)).toBe(true);
+    expect(r.recommended).toBe("boys ripped jeans"); // tie: the first seed
+    expect(r.recommendedScore).toBe(210);
+  });
+
+  it("a brand-prefixed seed folded into the plain term keeps the plain term", () => {
+    const r = chooseFocusKeyword(
+      ["thrds stacked jeans", "stacked jeans"],
+      [
+        { keyword: "thrds stacked jeans", monthlySearches: 33_100, competitionIndex: 100 },
+        { keyword: "stacked jeans", monthlySearches: 33_100, competitionIndex: 100 },
+      ],
+      opts,
+    );
+    expect(r.recommended).toBe("stacked jeans");
+    expect(r.variations.find((x) => x.keyword === "thrds stacked jeans")).toMatchObject({
+      excluded: "merged-variant",
+      mergedWith: "stacked jeans",
+    });
+  });
 });
 
 describe("no data anywhere", () => {
