@@ -17,6 +17,7 @@
 
 import type { Product } from "@shared/schema";
 import { syncDebugService } from "./sync-debug.service";
+import { imageAltsAfterSync, readImageAlts, sameImageAlts } from "../../shared/image-alts";
 
 /**
  * Normalize Shopify weight unit to our short format
@@ -1090,6 +1091,8 @@ export class ShopifyImportService {
         const newVendor = shopifyProduct.vendor;
         const newImages = shopifyProduct.images.edges.map((edge) => edge.node.url);
         const newImagesStr = JSON.stringify(newImages);
+        // Alt text per image URL, from Shopify (follow-up 3): a Publish after a Sync sends it back
+        const newImageAlts = imageAltsAfterSync(existingProduct.metadata, shopifyProduct.images.edges.map((e) => e.node));
         const newDescription = shopifyProduct.descriptionHtml || shopifyProduct.description || "";
         const newTags = shopifyProduct.tags.join(', ');
         const newProductType = shopifyProduct.productType || "";
@@ -1126,6 +1129,7 @@ export class ShopifyImportService {
         const productTypeChanged = oldProductType !== newProductType;
         const shopifyCategoryChanged = oldShopifyCategoryId !== newShopifyCategoryId || oldShopifyCategoryPath !== newShopifyCategoryPath;
         const bulletPointsChanged = oldBulletPoints !== newBulletPointsStr;
+        const imageAltsChanged = !sameImageAlts(readImageAlts(existingProduct.metadata), newImageAlts);
 
         // Log product-level changes to changeLog for sync history UI
         if (statusChanged) {
@@ -1244,7 +1248,7 @@ export class ShopifyImportService {
           });
         }
 
-        if (statusChanged || handleChanged || styleNumberChanged || titleChanged || vendorChanged || imagesChanged || descriptionChanged || tagsChanged || productTypeChanged || shopifyCategoryChanged || bulletPointsChanged) {
+        if (statusChanged || handleChanged || styleNumberChanged || titleChanged || vendorChanged || imagesChanged || descriptionChanged || tagsChanged || productTypeChanged || shopifyCategoryChanged || bulletPointsChanged || imageAltsChanged) {
           if (statusChanged) {
             // Status changed! Log it to history
             await db.insert(productStatusHistory).values({
@@ -1279,6 +1283,12 @@ export class ShopifyImportService {
             updateData.shopifyCategoryPath = newShopifyCategoryPath || null; // ✅ Sync Shopify category path
           }
           if (bulletPointsChanged) updateData.bulletPoints = newBulletPoints; // ✅ Sync bullet points on update
+          if (imageAltsChanged) {
+            // metadata is one jsonb: keep every other key, replace only the alt map
+            const savedMeta = existingProduct.metadata && typeof existingProduct.metadata === "object" ? (existingProduct.metadata as Record<string, unknown>) : {};
+            const { imageAlts: _old, ...rest } = savedMeta;
+            updateData.metadata = Object.keys(newImageAlts).length > 0 ? { ...rest, imageAlts: newImageAlts } : rest;
+          }
           // ✅ Always update Shopify's updatedAt timestamp on sync
           if (shopifyProduct.updatedAt) {
             updateData.shopifyUpdatedAt = new Date(shopifyProduct.updatedAt);
@@ -1296,6 +1306,7 @@ export class ShopifyImportService {
           if (titleChanged) changes.push(`title updated`);
           if (vendorChanged) changes.push(`vendor: ${oldVendor} → ${newVendor}`);
           if (imagesChanged) changes.push(`images: ${(existingProduct.images || []).length} → ${newImages.length} images`);
+          if (imageAltsChanged) changes.push(`image alt text: ${Object.keys(newImageAlts).length} image(s) with alt`);
           if (descriptionChanged) changes.push(`description updated`);
           if (tagsChanged) changes.push(`tags updated: ${oldTags.split(',').length} → ${newTags.split(',').length} tags`);
           if (productTypeChanged) changes.push(`productType: ${oldProductType || 'null'} → ${newProductType}`);
@@ -1381,6 +1392,11 @@ export class ShopifyImportService {
         // ✅ First sync date - only set for new products (existing products retain their firstSyncedAt)
         firstSyncedAt: new Date(),
         metadata: {
+          // Alt text per image URL from Shopify (follow-up 3)
+          ...(() => {
+            const alts = imageAltsAfterSync(null, shopifyProduct.images.edges.map((e) => e.node));
+            return Object.keys(alts).length > 0 ? { imageAlts: alts } : {};
+          })(),
           shopifyHandle: shopifyProduct.handle,
           shopifyCreatedAt: shopifyProduct.createdAt,
           shopifyUpdatedAt: shopifyProduct.updatedAt,
