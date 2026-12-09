@@ -30,18 +30,27 @@ export function imagesForUpdate(
   entries: ImageEntry[],
   live: LiveImage[],
   idByUrl: Record<string, number> = {},
-): { images: ImageInput[]; keptIds: Map<string, number> } {
+): { images: ImageInput[]; keptIds: Map<string, number>; sent: ImageEntry[] } {
   const liveByKey = new Map(live.map((img) => [imageKey(img.src), img.id]));
   const liveIds = new Set(live.map((img) => img.id));
   const keptIds = new Map<string, number>();
-  const images = entries.map(({ url, input }) => {
+  const images: ImageInput[] = [];
+  const sent: ImageEntry[] = [];
+  for (const entry of entries) {
+    const { url, input } = entry;
     const mapped = idByUrl[url];
     const id = mapped !== undefined && liveIds.has(mapped) ? mapped : liveByKey.get(imageKey(url));
-    if (id === undefined) return input;
-    keptIds.set(url, id);
-    return input.alt !== undefined ? { id, alt: input.alt } : { id };
-  });
-  return { images, keptIds };
+    if (id === undefined) {
+      // nothing to upload (an id-only entry whose image is gone from Shopify): skip it
+      if (input.src === undefined && input.attachment === undefined) continue;
+      images.push(input);
+    } else {
+      keptIds.set(url, id);
+      images.push(input.alt !== undefined ? { id, alt: input.alt } : { id });
+    }
+    sent.push(entry);
+  }
+  return { images, keptIds, sent };
 }
 
 /**
@@ -135,13 +144,13 @@ export function planUpdateImages(
   storedIds: number[] | null,
   idByUrl: Record<string, number> = {},
 ): UpdateImagePlan {
-  const { images, keptIds } = imagesForUpdate(entries, live, idByUrl);
+  const { images, keptIds, sent } = imagesForUpdate(entries, live, idByUrl);
   const usedIds = new Set(keptIds.values());
   const extras = live.filter((img) => !usedIds.has(img.id));
   if (extras.length > 0 && storedIds === null) return { send: false, reason: "no-sync-record" };
   const stored = new Set(storedIds ?? []);
   const keep = extras.filter((img) => !stored.has(img.id));
-  const mapEntries: ImageEntry[] = [...entries];
+  const mapEntries: ImageEntry[] = [...sent];
   const keptMap = new Map(keptIds);
   for (const img of keep) {
     images.push({ id: img.id });

@@ -588,7 +588,7 @@ export class ShopifyPublishService {
       // Images: existing ones by id; a live image not in our list is dropped only if we
       // removed it (in metadata.shopifyImageIds), kept if it was added on Shopify;
       // with no stored set, no images field at all (B).
-      const updateEntries = this.buildImageEntries(product);
+      const updateEntries = this.buildImageEntries(product, readShopifyImageIdByUrl(product.metadata));
       const liveImages = updateEntries.length > 0 ? await this.readLiveImages(numericId) : [];
       const imagePlan = liveImages === null ? null : planUpdateImages(updateEntries, liveImages, readShopifyImageIds(product.metadata), readShopifyImageIdByUrl(product.metadata));
       const updateImages = imagePlan && imagePlan.send ? imagePlan : null;
@@ -1008,7 +1008,7 @@ export class ShopifyPublishService {
    * - Local uploads (/uploads/...): read from disk and sent as base64 attachment
    */
   /** Product images to send, each with the URL it came from (local uploads that are missing are skipped). */
-  private buildImageEntries(product: Product): ImageEntry[] {
+  private buildImageEntries(product: Product, idByUrl: Record<string, number> = {}): ImageEntry[] {
     if (!product.images || product.images.length === 0) {
       return [];
     }
@@ -1027,7 +1027,11 @@ export class ShopifyPublishService {
         // Local upload - read file from disk and send as base64
         try {
           const filePath = path.join(process.cwd(), "server", url);
-          if (fs.existsSync(filePath)) {
+          if (idByUrl[url] !== undefined) {
+            // Already on Shopify (stored map): goes by id, the file is not needed.
+            // A lost file must not make the image leave our list (it would be dropped).
+            images.push({ url, input: { id: idByUrl[url], alt } });
+          } else if (fs.existsSync(filePath)) {
             const fileData = fs.readFileSync(filePath);
             const base64 = fileData.toString("base64");
             images.push({ url, input: { attachment: base64, alt } });

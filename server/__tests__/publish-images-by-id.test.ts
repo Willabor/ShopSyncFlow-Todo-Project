@@ -249,6 +249,27 @@ describe('updateProduct (service)', () => {
     }
   });
 
+  it('should-fix: an /uploads file LOST from disk but in the map stays on Shopify by id (not dropped)', async () => {
+    const upload = '/uploads/products/lost-file.jpg'; // does not exist on disk
+    liveImages = [{ id: 900, src: `${CDN}lost-file_1a2b.jpg`, position: 1 }];
+    installFetch();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const result = await service.updateProduct({ ...product, tenantId: 't1', images: [upload],
+      metadata: { shopifyImageIds: [900], shopifyImageIdByUrl: { [upload]: 900 } } });
+    expect(put().body.product.images).toEqual([{ id: 900, alt: product.title }]);
+    expect(result.warnings.join(' ')).not.toMatch(/kept|NOT updated/);
+  });
+
+  it('a mapped id that is gone from Shopify, file lost too: nothing to send for it, no bogus id', async () => {
+    const upload = '/uploads/products/lost-file.jpg';
+    liveImages = [{ id: 11, src: img1, position: 1 }];
+    installFetch();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await service.updateProduct({ ...product, tenantId: 't1', images: [img1, upload],
+      metadata: { shopifyImageIds: [11, 900], shopifyImageIdByUrl: { [img1]: 11, [upload]: 900 } } });
+    expect(put().body.product.images).toEqual([{ id: 11, alt: product.title }]);
+  });
+
   it('live images cannot be read -> no images field (Shopify keeps its own) + a warning', async () => {
     liveImages = null;
     installFetch();
