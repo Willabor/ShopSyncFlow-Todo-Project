@@ -259,12 +259,10 @@ export abstract class BaseAIProvider implements AIProvider {
   }
 
   /**
-   * Mask an API key for logging (show first 8 chars)
+   * Describe an API key for logging. Never prints any part of the key:
+   * a prefix in a log is a leak (#27428).
    */
   protected maskApiKey(apiKey: string): string {
-    if (!apiKey || apiKey.length < 12) {
-      return '***';
-    }
-    return `${apiKey.substring(0, 8)}...`;
+    return apiKey ? 'configured' : 'missing';
   }
 }

@@ -54,7 +54,7 @@ const genAI = apiKey ? new GoogleGenerativeAI(apiKey) : null;
 
 // Log initialization (without exposing key)
 if (apiKey) {
-  console.log(`✓ Gemini API initialized (key: ${apiKey.substring(0, 10)}...)`);
+  console.log("✓ Gemini API initialized (key configured)");
 }
 
 /**
