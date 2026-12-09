@@ -125,3 +125,21 @@ export function mergeLiveTags(liveTags: string[], localTags: string | undefined)
   }
   return out.length > 0 ? out.join(", ") : undefined;
 }
+
+/**
+ * Shopify status on UPDATE (ChatDev F1, Speedy's ruling 2026-12-09).
+ * An update sends NO status: Shopify keeps its own (archived, activated in the
+ * admin, or a row our DB got wrong). Status changes only on an explicit user
+ * action ("Set Active" / "Set Draft" on Product Edit), sent as statusChange.
+ */
+export type ShopifyStatusChange = "active" | "draft";
+
+export function parseStatusChange(value: unknown): ShopifyStatusChange | undefined {
+  return value === "active" || value === "draft" ? value : undefined;
+}
+
+/** Our local status after an update: what Shopify answered; unknown -> keep ours. */
+export function localStatusAfterUpdate(shopifyStatus: string | undefined | null): "active" | "draft" | "archived" | undefined {
+  const s = (shopifyStatus || "").toLowerCase();
+  return s === "active" || s === "draft" || s === "archived" ? s : undefined;
+}

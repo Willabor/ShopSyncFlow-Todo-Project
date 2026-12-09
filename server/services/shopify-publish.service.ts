@@ -22,7 +22,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { compareSizes, normalizeSize, normalizeOptionValues } from "../../shared/size-utils";
 import { descriptionMayHaveChart, hasSizeChartBlock, stripSizeChartBlock, SIZE_CHART_NOTICE } from "./size-chart-rules";
-import { buildSeoInput, buildVariantWeight, decideSeoWrite, mergeLiveTags } from "./shopify-publish-mapping";
+import { buildSeoInput, buildVariantWeight, decideSeoWrite, mergeLiveTags, type ShopifyStatusChange } from "./shopify-publish-mapping";
 import { gateSeoWrite } from "@shared/seo-gate";
 import { readImageAlts, altForImage } from "@shared/image-alts";
 
@@ -33,7 +33,7 @@ interface ShopifyProductInput {
   vendor: string;
   product_type?: string;
   tags?: string;
-  status: "draft" | "active";
+  status?: "draft" | "active";
   options?: Array<{
     name: string;
     position: number;
@@ -542,8 +542,8 @@ export class ShopifyPublishService {
    */
   async updateProduct(
     product: Product,
-    publishAsActive: boolean = false
-  ): Promise<{ shopifyProductId: string; shopifyAdminUrl: string; sizeChartNotice?: string; warnings: string[] }> {
+    statusChange?: ShopifyStatusChange
+  ): Promise<{ shopifyProductId: string; shopifyAdminUrl: string; sizeChartNotice?: string; warnings: string[]; shopifyStatus?: string }> {
     try {
       // Validate product is already published
       if (!product.shopifyProductId) {
@@ -584,7 +584,8 @@ export class ShopifyPublishService {
         vendor: product.vendor,
         product_type: product.productType || undefined,
         tags: liveTags === null ? undefined : mergeLiveTags(liveTags, this.mergeTags(product)),
-        status: publishAsActive ? "active" : "draft",
+        // F1: no status unless the user asked for a change - Shopify keeps its own
+        ...(statusChange ? { status: statusChange } : {}),
         options: this.buildOptionsFromDatabase(options),
         variants: this.buildVariantsFromDatabase(variants, options),
         images: this.buildImages(product),
@@ -594,7 +595,7 @@ export class ShopifyPublishService {
       console.log(`Updating Shopify product ${numericId} with:`, {
         title: shopifyProduct.title,
         vendor: shopifyProduct.vendor,
-        status: shopifyProduct.status,
+        status: shopifyProduct.status ?? "(unchanged)",
         variantsCount: shopifyProduct.variants?.length,
         imagesCount: shopifyProduct.images?.length,
       });
@@ -642,6 +643,7 @@ export class ShopifyPublishService {
         shopifyAdminUrl: `https://${this.storeUrl}/admin/products/${numericId}`,
         sizeChartNotice: description.sizeChartNotice,
         warnings,
+        shopifyStatus: response.product.status,
       };
     } catch (error) {
       if (error instanceof Error) {

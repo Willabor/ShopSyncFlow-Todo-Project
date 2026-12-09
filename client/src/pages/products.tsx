@@ -63,7 +63,6 @@ import {
   ChevronRight,
 } from "lucide-react";
 import type { Product } from "@shared/schema";
-import { publishAsActiveFor } from "@/lib/publish-status";
 
 type StatusFilter = "all" | "local_draft" | "draft" | "active" | "archived";
 type ViewMode = "table" | "grid";
@@ -285,6 +284,8 @@ export default function ProductsPage() {
   });
 
   // Handle publish product
+  // publishAsActive counts for a FIRST publish only (always draft from this list).
+  // Update / Retry never change Shopify's status: the server sends no status on update (F1).
   const handlePublishProduct = (productId: string, publishAsActive: boolean = false) => {
     publishMutation.mutate({ productId, publishAsActive });
   };
@@ -630,12 +631,12 @@ export default function ProductsPage() {
                                   Publish to Shopify
                                 </DropdownMenuItem>
                               ) : product.publishStatus === "published" ? (
-                                <DropdownMenuItem onClick={() => handlePublishProduct(product.id, publishAsActiveFor(product))}>
+                                <DropdownMenuItem onClick={() => handlePublishProduct(product.id, false)}>
                                   <RefreshCw className="mr-2 h-4 w-4" />
                                   Update on Shopify
                                 </DropdownMenuItem>
                               ) : product.publishStatus === "failed" ? (
-                                <DropdownMenuItem onClick={() => handlePublishProduct(product.id, publishAsActiveFor(product))}>
+                                <DropdownMenuItem onClick={() => handlePublishProduct(product.id, false)}>
                                   <AlertCircle className="mr-2 h-4 w-4" />
                                   Retry Publish to Shopify
                                 </DropdownMenuItem>

@@ -5,6 +5,7 @@ import { shopifyPublishService } from "../services/shopify-publish.service.js";
 import { shopifyImportService } from "../services/shopify-import.service.js";
 import * as handleUtils from "../utils/handleGenerator.js";
 import { safeErrorMessage } from "../utils/safe-error.js";
+import { parseStatusChange, localStatusAfterUpdate } from "../services/shopify-publish-mapping.js";
 
 export function registerHandleRoutes(
   app: Express,
@@ -30,7 +31,10 @@ export function registerHandleRoutes(
         return res.status(401).json({ message: "No tenant context" });
       }
 
+      // publishAsActive: first publish (CREATE) only. An UPDATE keeps Shopify's
+      // status unless the user explicitly asked for a change (statusChange; ChatDev F1).
       const { publishAsActive = false } = req.body;
+      const statusChange = parseStatusChange(req.body?.statusChange);
       const productId = req.params.id;
 
       // Get local product - MULTI-TENANT: Filter by tenant
@@ -54,6 +58,8 @@ export function registerHandleRoutes(
         let shopifyAdminUrl: string;
         let sizeChartNotice: string | undefined;
         let warnings: string[] = [];
+        // Our local status after the call: Shopify's answer on update, the requested one on create
+        let resultingStatus: "active" | "draft" | "archived" | undefined;
 
         if (isUpdate) {
           // UPDATE existing Shopify product
@@ -61,8 +67,9 @@ export function registerHandleRoutes(
           try {
             const updateResult = await shopifyPublishService.updateProduct(
               product,
-              publishAsActive
+              statusChange
             );
+            resultingStatus = localStatusAfterUpdate(updateResult.shopifyStatus);
             shopifyProductId = updateResult.shopifyProductId;
             shopifyAdminUrl = updateResult.shopifyAdminUrl;
             sizeChartNotice = updateResult.sizeChartNotice;
@@ -91,6 +98,7 @@ export function registerHandleRoutes(
                 publishAsActive
               );
               shopifyProductId = createResult.shopifyProductId;
+              resultingStatus = publishAsActive ? "active" : "draft";
               shopifyAdminUrl = createResult.shopifyAdminUrl;
               sizeChartNotice = createResult.sizeChartNotice;
               warnings = createResult.warnings;
@@ -106,6 +114,7 @@ export function registerHandleRoutes(
             publishAsActive
           );
           shopifyProductId = createResult.shopifyProductId;
+          resultingStatus = publishAsActive ? "active" : "draft";
           shopifyAdminUrl = createResult.shopifyAdminUrl;
           sizeChartNotice = createResult.sizeChartNotice;
           warnings = createResult.warnings;
@@ -116,7 +125,7 @@ export function registerHandleRoutes(
           shopifyProductId,
           publishedAt: new Date(),
           publishStatus: "published",
-          status: publishAsActive ? "active" : "draft",
+          ...(resultingStatus ? { status: resultingStatus } : {}),
         });
 
         res.json({
@@ -125,8 +134,10 @@ export function registerHandleRoutes(
           shopifyProductId,
           shopifyAdminUrl,
           message: isUpdate
-            ? `Product updated on Shopify as ${publishAsActive ? 'active' : 'draft'}`
-            : `Product published to Shopify as ${publishAsActive ? 'active' : 'draft'}`,
+            ? (statusChange
+              ? `Product updated on Shopify and set to ${statusChange}`
+              : `Product updated on Shopify; status kept as ${resultingStatus ?? 'it was'}`)
+            : `Product published to Shopify as ${resultingStatus}`,
           isUpdate,
           sizeChartNotice,
           warnings,

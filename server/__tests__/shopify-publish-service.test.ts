@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ourCategoryForSave, statusFieldsForSave } from '../../client/src/lib/category-fields';
-import { publishAsActiveFor } from '../../client/src/lib/publish-status';
+import { parseStatusChange, localStatusAfterUpdate } from '../services/shopify-publish-mapping';
 
 const storageMock = vi.hoisted(() => ({
   getProductVariants: vi.fn(),
@@ -56,6 +56,7 @@ function installFetch(createdHandle: string) {
     if ((method === 'POST' || method === 'PUT') && /\/products(\/\d+)?\.json/.test(url)) {
       return json({ product: {
         id: 111, title: body.product.title, handle: createdHandle, admin_graphql_api_id: 'gid://shopify/Product/111',
+        status: body.product.status ?? 'active', // Shopify keeps its own when none is sent
         variants: [{ id: 1, product_id: 111, title: 'Small', sku: '112620', price: '75.00', option1: 'Black', option2: 'Small', option3: null }],
         images: [],
       } });
@@ -93,26 +94,26 @@ describe('ShopifyPublishService', () => {
 
   it('B: both SEO fields empty on Shopify -> both written', async () => {
     installFetch('x'); liveSeo = { title: null, description: '' };
-    const result = await service.updateProduct(seoProduct, true);
+    const result = await service.updateProduct(seoProduct);
     expect(seoWrites()).toEqual([{ title: 'Smoke Rise Men Unbroken Tee - Black', description: 'Shop the Smoke Rise tee.' }]);
     expect(result.warnings ?? []).toEqual([]);
   });
 
   it('B: SEO title set on Shopify -> kept; empty description -> written', async () => {
     installFetch('x'); liveSeo = { title: 'Hand-edited title', description: null };
-    await service.updateProduct(seoProduct, true);
+    await service.updateProduct(seoProduct);
     expect(seoWrites()).toEqual([{ description: 'Shop the Smoke Rise tee.' }]);
   });
 
   it('B: SEO description set on Shopify -> kept; empty title -> written', async () => {
     installFetch('x'); liveSeo = { title: '  ', description: 'Live description' };
-    await service.updateProduct(seoProduct, true);
+    await service.updateProduct(seoProduct);
     expect(seoWrites()).toEqual([{ title: 'Smoke Rise Men Unbroken Tee - Black' }]);
   });
 
   it('B: both set on Shopify -> no SEO write at all', async () => {
     installFetch('x'); liveSeo = { title: 'Live title', description: 'Live description' };
-    const result = await service.updateProduct(seoProduct, true);
+    const result = await service.updateProduct(seoProduct);
     expect(seoWrites()).toEqual([]);
     expect(result.warnings ?? []).toEqual([]);
   });
@@ -120,7 +121,7 @@ describe('ShopifyPublishService', () => {
   it('gate: a value that breaks a rule is not written; one [SeoGate] line is logged', async () => {
     installFetch('x'); liveSeo = { title: null, description: null };
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await service.updateProduct({ ...seoProduct, metaTitle: 'Smoke Rise Men Unbroken Tee - Premium Fit | Shop Now' }, true);
+    await service.updateProduct({ ...seoProduct, metaTitle: 'Smoke Rise Men Unbroken Tee - Premium Fit | Shop Now' });
     expect(seoWrites()).toEqual([{ description: 'Shop the Smoke Rise tee.' }]);
     expect(warn).toHaveBeenCalledWith("[SeoGate] skip product=p1 field=title rule=promo:'Premium',cta:'Shop Now'");
   });
@@ -128,13 +129,13 @@ describe('ShopifyPublishService', () => {
   it('gate: when every field fails, no SEO mutation is sent at all', async () => {
     installFetch('x'); liveSeo = { title: null, description: null };
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await service.updateProduct({ ...seoProduct, metaTitle: 'Smoke Rise Men Unbroken Tee - Bl', metaDescription: 'Shop now!' }, true);
+    await service.updateProduct({ ...seoProduct, metaTitle: 'Smoke Rise Men Unbroken Tee - Bl', metaDescription: 'Shop now!' });
     expect(seoWrites()).toEqual([]);
   });
 
   it('B: if the live SEO cannot be read, nothing is written and a warning is returned', async () => {
     installFetch('x'); liveSeoFails = true;
-    const result = await service.updateProduct(seoProduct, true);
+    const result = await service.updateProduct(seoProduct);
     expect(seoWrites()).toEqual([]);
     expect(result.warnings.join(' ')).toMatch(/could not read the current SEO/);
   });
@@ -178,20 +179,20 @@ describe('ShopifyPublishService', () => {
 
     it('a tag added in Shopify after our last sync is kept; ours are added once', async () => {
       installFetch('x'); liveTags = ['Boys', 'Jeans', 'Holiday-Drop'];
-      await service.updateProduct(tagged, false);
+      await service.updateProduct(tagged);
       expect(putTags()).toBe('Boys, Jeans, Holiday-Drop, boys-stacked-jeans');
     });
 
     it('case-insensitive: "jeans" on Shopify and "Jeans" here is one tag', async () => {
       installFetch('x'); liveTags = ['jeans'];
-      await service.updateProduct(tagged, false);
+      await service.updateProduct(tagged);
       expect(putTags()).toBe('jeans, Boys, boys-stacked-jeans');
     });
 
     it('live tags cannot be read -> no tags field in the PUT (Shopify keeps its list) + a warning', async () => {
       installFetch('x'); liveTags = null;
       vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const result = await service.updateProduct(tagged, false);
+      const result = await service.updateProduct(tagged);
       const put = calls.find((c) => c.method === 'PUT' && /\/products\/111\.json/.test(c.url))!;
       expect(put.body.product).not.toHaveProperty('tags');
       expect(result.warnings.join(' ')).toMatch(/Tags not updated on Shopify/);
@@ -199,7 +200,7 @@ describe('ShopifyPublishService', () => {
 
     it('the tags are read BEFORE the PUT', async () => {
       installFetch('x'); liveTags = ['A'];
-      await service.updateProduct(tagged, false);
+      await service.updateProduct(tagged);
       const readAt = calls.findIndex((c) => c.url.includes('/graphql.json') && c.body.query.includes('ProductTags'));
       const putAt = calls.findIndex((c) => c.method === 'PUT');
       expect(readAt).toBeGreaterThanOrEqual(0);
@@ -213,44 +214,65 @@ describe('ShopifyPublishService', () => {
     });
   });
 
-  // Speedy, 2026-12-09: an ACTIVE product must stay live through
-  // "Content Studio save -> Publish / Update" (1882eb7 + #2 together).
-  describe('ACTIVE linked product: Content Studio save, then Publish', () => {
-    const saved = { ...seoProduct, status: 'active', publishStatus: 'published' };
-    const putStatus = () => calls.find((c) => c.method === 'PUT' && /\/products\/111\.json/.test(c.url))!.body.product.status;
+  // ChatDev F1 / Speedy's ruling (2026-12-09): an UPDATE sends no status - Shopify keeps
+  // its own. Only an explicit "Set Active" / "Set Draft" (statusChange) sends one.
+  describe('F1: an update never changes Shopify status on its own', () => {
+    const put = () => calls.find((c) => c.method === 'PUT' && /\/products\/111\.json/.test(c.url))!.body.product;
 
-    it('the save keeps status/publishStatus, and BOTH publish buttons send status active', async () => {
-      // What Content Studio's PATCH now sends on an update (no status, no category)
-      const patch = { title: 'Smoke Rise Men Unbroken Tee - Black', ...ourCategoryForSave(true, 'T-Shirts'), ...statusFieldsForSave(true) };
-      const afterSave = { ...saved, ...patch };
-      expect(afterSave.status).toBe('active');
-      expect(afterSave.publishStatus).toBe('published');
-
-      // Product Edit: publishAsActive = (form status === 'active')  (product-edit.tsx)
+    it('(a) archived on Shopify, our DB says archived: no status sent', async () => {
       installFetch('x');
-      await service.updateProduct(afterSave, afterSave.status === 'active');
-      expect(putStatus()).toBe('active');
-
-      // Products list Update / Retry: publishAsActiveFor (#2)
-      installFetch('x');
-      await service.updateProduct(afterSave, publishAsActiveFor(afterSave));
-      expect(putStatus()).toBe('active');
+      await service.updateProduct({ ...seoProduct, status: 'archived', publishStatus: 'published' });
+      expect(put()).not.toHaveProperty('status');
     });
 
-    it('control - the LIVE behaviour: fixed local_draft values would send draft (this is the bug)', async () => {
-      const liveSave = { ...saved, status: 'local_draft', publishStatus: 'not_published' };
+    it('(b) row damaged by live code (local_draft / not_published, but linked): no status sent', async () => {
       installFetch('x');
-      await service.updateProduct(liveSave, liveSave.status === 'active');
-      expect(putStatus()).toBe('draft');
+      await service.updateProduct({ ...seoProduct, status: 'local_draft', publishStatus: 'not_published' });
+      expect(put()).not.toHaveProperty('status');
+    });
+
+    it('(c) activated in the Shopify admin, our DB still says draft: no status sent', async () => {
       installFetch('x');
-      await service.updateProduct(liveSave, publishAsActiveFor(liveSave));
-      expect(putStatus()).toBe('draft');
+      await service.updateProduct({ ...seoProduct, status: 'draft', publishStatus: 'published' });
+      expect(put()).not.toHaveProperty('status');
+    });
+
+    it('(d) the route default (no statusChange in the body) means no status', async () => {
+      expect(parseStatusChange(undefined)).toBeUndefined();
+      expect(parseStatusChange(false)).toBeUndefined();          // old clients sent publishAsActive=false
+      expect(parseStatusChange('archived')).toBeUndefined();     // only the two explicit choices
+      installFetch('x');
+      await service.updateProduct({ ...seoProduct, status: 'active' }, parseStatusChange(undefined));
+      expect(put()).not.toHaveProperty('status');
+    });
+
+    it('explicit "Set Active" / "Set Draft" sends exactly that status', async () => {
+      installFetch('x');
+      await service.updateProduct(seoProduct, parseStatusChange('active'));
+      expect(put().status).toBe('active');
+      installFetch('x');
+      await service.updateProduct(seoProduct, parseStatusChange('draft'));
+      expect(put().status).toBe('draft');
+    });
+
+    it("our local status follows Shopify's answer after an update", async () => {
+      expect(localStatusAfterUpdate('ACTIVE')).toBe('active');
+      expect(localStatusAfterUpdate('archived')).toBe('archived');
+      expect(localStatusAfterUpdate(undefined)).toBeUndefined();
+      installFetch('x');
+      const result = await service.updateProduct(seoProduct);
+      expect(result.shopifyStatus).toBe('active'); // the mock answers like Shopify does
+    });
+
+    it('a Content Studio save still keeps status / publishStatus (1882eb7)', () => {
+      expect(statusFieldsForSave(true)).toEqual({});
+      expect('category' in ourCategoryForSave(true, 'T-Shirts')).toBe(false);
     });
   });
 
   it('#7: update never sends a handle (live URLs are not renamed)', async () => {
     installFetch('whatever-shopify-has');
-    await service.updateProduct({ ...baseProduct, shopifyProductId: 'gid://shopify/Product/111', handle: 'a-different-local-handle' }, true);
+    await service.updateProduct({ ...baseProduct, shopifyProductId: 'gid://shopify/Product/111', handle: 'a-different-local-handle' });
     const put = calls.find((c) => c.method === 'PUT' && /\/products\/111\.json/.test(c.url))!;
     expect(put.body.product).not.toHaveProperty('handle');
     expect(storageMock.updateProduct).not.toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ handle: expect.anything() }));

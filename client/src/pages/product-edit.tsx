@@ -168,6 +168,9 @@ export default function ProductEditPage() {
     publishToShopifyMutation.mutate();
   };
 
+  // Explicit Shopify status change for the next update (default: keep Shopify's)
+  const [shopifyStatusChange, setShopifyStatusChange] = useState<"keep" | "active" | "draft">("keep");
+
   // Publish to Shopify mutation
   const publishToShopifyMutation = useMutation({
     mutationFn: async () => {
@@ -175,7 +178,13 @@ export default function ProductEditPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ publishAsActive: form.getValues("status") === 'active' }),
+        // CREATE: the form status decides (draft first). UPDATE: Shopify keeps its own
+        // status unless the user picked "Set Active" / "Set Draft" (ChatDev F1).
+        body: JSON.stringify(
+          product?.shopifyProductId
+            ? (shopifyStatusChange === "keep" ? {} : { statusChange: shopifyStatusChange })
+            : { publishAsActive: form.getValues("status") === 'active' }
+        ),
       });
 
       if (!response.ok) {
@@ -186,6 +195,7 @@ export default function ProductEditPage() {
       return response.json();
     },
     onSuccess: (data) => {
+      setShopifyStatusChange("keep");
       // Invalidate queries to refresh product data
       queryClient.invalidateQueries({ queryKey: [`/api/products/${productId}`] });
       queryClient.invalidateQueries({ queryKey: ["/api/products/list"] });
@@ -1000,6 +1010,20 @@ export default function ProductEditPage() {
                     </>
                   )}
                 </Button>
+              )}
+
+              {/* Explicit Shopify status for an UPDATE; default keeps Shopify's own (F1) */}
+              {!isNewProduct && product?.shopifyProductId && (
+                <Select value={shopifyStatusChange} onValueChange={(v) => setShopifyStatusChange(v as "keep" | "active" | "draft")}>
+                  <SelectTrigger className="w-[190px]" aria-label="Shopify status on update" data-testid="select-shopify-status-change">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="keep">Keep Shopify status</SelectItem>
+                    <SelectItem value="active">Set Active on Shopify</SelectItem>
+                    <SelectItem value="draft">Set Draft on Shopify</SelectItem>
+                  </SelectContent>
+                </Select>
               )}
 
               {/* Publish to Shopify button - dynamic label based on publish status */}
