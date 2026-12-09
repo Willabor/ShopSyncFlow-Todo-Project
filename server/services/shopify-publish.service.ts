@@ -22,9 +22,13 @@ import * as fs from "fs";
 import * as path from "path";
 import { compareSizes, normalizeSize, normalizeOptionValues } from "../../shared/size-utils";
 import { descriptionMayHaveChart, hasSizeChartBlock, stripSizeChartBlock, SIZE_CHART_NOTICE } from "./size-chart-rules";
+import { buildSeoInput, buildVariantWeight, decideSeoWrite } from "./shopify-publish-mapping";
+import { gateSeoWrite } from "@shared/seo-gate";
+import { readImageAlts, altForImage } from "@shared/image-alts";
 
 interface ShopifyProductInput {
   title: string;
+  handle?: string;
   body_html: string;
   vendor: string;
   product_type?: string;
@@ -421,7 +425,7 @@ export class ShopifyPublishService {
   async publishProduct(
     product: Product,
     publishAsActive: boolean = false
-  ): Promise<{ shopifyProductId: string; shopifyAdminUrl: string; sizeChartNotice?: string }> {
+  ): Promise<{ shopifyProductId: string; shopifyAdminUrl: string; sizeChartNotice?: string; warnings: string[] }> {
     try {
       // Check if product already published
       if (product.shopifyProductId) {
@@ -457,8 +461,11 @@ export class ShopifyPublishService {
       // Size-guide drawer rule: the stale "View Size Chart" block does not go back
       const description = await this.descriptionForShopifyWithNotice(product, product.productType);
 
+      // Handle is sent on CREATE only (#7). Updates never send it: renaming a live
+      // product's URL on every re-publish would break links and search results.
       const shopifyProduct: ShopifyProductInput = {
         title: product.title,
+        handle: product.handle || undefined,
         body_html: description.html,
         vendor: product.vendor,
         product_type: product.productType || undefined,
@@ -480,6 +487,17 @@ export class ShopifyPublishService {
       const shopifyProductId = response.product.admin_graphql_api_id;
       const numericId = response.product.id;
 
+      // Shopify may adjust the handle (e.g. add a suffix if it is taken). Keep the
+      // local handle equal to the live one so links built from it are correct.
+      if (product.tenantId && response.product.handle && response.product.handle !== product.handle) {
+        try {
+          await storage.updateProduct(product.tenantId, product.id, { handle: response.product.handle });
+          console.warn(`[Publish] Shopify set handle "${response.product.handle}" (local was "${product.handle}"); local handle updated`);
+        } catch (err) {
+          console.warn(`[Publish] Could not store Shopify handle "${response.product.handle}" locally:`, err);
+        }
+      }
+
       // Save Shopify variant IDs back to local database
       if (response.product.variants && Array.isArray(response.product.variants)) {
         await this.saveShopifyVariantIds(variants, response.product.variants);
@@ -500,10 +518,16 @@ export class ShopifyPublishService {
         await this.syncCategoryToShopify(product, shopifyProductId);
       }
 
+      // SEO title/description via the GraphQL seo input (non-blocking, reported as warning)
+      const warnings: string[] = [];
+      const seoWarning = await this.syncSeoToShopify(product, shopifyProductId);
+      if (seoWarning) warnings.push(seoWarning);
+
       return {
         shopifyProductId,
         shopifyAdminUrl: `https://${this.storeUrl}/admin/products/${numericId}`,
         sizeChartNotice: description.sizeChartNotice,
+        warnings,
       };
     } catch (error) {
       if (error instanceof Error) {
@@ -519,7 +543,7 @@ export class ShopifyPublishService {
   async updateProduct(
     product: Product,
     publishAsActive: boolean = false
-  ): Promise<{ shopifyProductId: string; shopifyAdminUrl: string; sizeChartNotice?: string }> {
+  ): Promise<{ shopifyProductId: string; shopifyAdminUrl: string; sizeChartNotice?: string; warnings: string[] }> {
     try {
       // Validate product is already published
       if (!product.shopifyProductId) {
@@ -599,12 +623,18 @@ export class ShopifyPublishService {
         await this.syncCategoryToShopify(product, shopifyProductId);
       }
 
+      // SEO title/description via the GraphQL seo input (non-blocking, reported as warning)
+      const warnings: string[] = [];
+      const seoWarning = await this.syncSeoToShopify(product, shopifyProductId);
+      if (seoWarning) warnings.push(seoWarning);
+
       console.log(`Successfully updated Shopify product ${numericId}`);
 
       return {
         shopifyProductId,
         shopifyAdminUrl: `https://${this.storeUrl}/admin/products/${numericId}`,
         sizeChartNotice: description.sizeChartNotice,
+        warnings,
       };
     } catch (error) {
       if (error instanceof Error) {
@@ -659,12 +689,12 @@ export class ShopifyPublishService {
         variantUpdate.barcode = variant.barcode;
       }
 
-      // Add weight if it exists
-      const weight = this.parseWeight(variant.weight);
-      if (weight !== undefined) {
-        variantUpdate.weight = weight;
-        variantUpdate.weight_unit = this.convertWeightUnit(variant.weightUnit);
+      // Add weight if it exists (unknown units are skipped, never sent as lb — #3)
+      const weightFields = buildVariantWeight(variant.weight, variant.weightUnit);
+      if (variant.weight && weightFields.weight === undefined) {
+        console.warn(`[Publish] Weight not sent for variant ${variant.sku || variant.id}: unit "${variant.weightUnit}" unknown or value invalid`);
       }
+      Object.assign(variantUpdate, weightFields);
 
       // Update variant in Shopify via REST API
       const variantResponse = await this.makeShopifyRequest<{ variant: any }>(
@@ -811,49 +841,15 @@ export class ShopifyPublishService {
         variantData.barcode = variant.barcode;
       }
 
-      // Add weight if it exists
-      const weight = this.parseWeight(variant.weight);
-      if (weight !== undefined) {
-        variantData.weight = weight;
-        variantData.weight_unit = this.convertWeightUnit(variant.weightUnit);
+      // Add weight if it exists (unknown units are skipped, never sent as lb — #3)
+      const weightFields = buildVariantWeight(variant.weight, variant.weightUnit);
+      if (variant.weight && weightFields.weight === undefined) {
+        console.warn(`[Publish] Weight not sent for variant ${variant.sku || variant.id}: unit "${variant.weightUnit}" unknown or value invalid`);
       }
+      Object.assign(variantData, weightFields);
 
       return variantData;
     });
-  }
-
-  /**
-   * Convert weight unit from Shopify format to REST API format
-   * Database: "POUNDS", "OUNCES", "GRAMS", "KILOGRAMS"
-   * Shopify REST API: "lb", "oz", "g", "kg"
-   */
-  private convertWeightUnit(
-    unit: string | null
-  ): "lb" | "oz" | "g" | "kg" | undefined {
-    if (!unit) return undefined;
-
-    const unitMap: Record<string, "lb" | "oz" | "g" | "kg"> = {
-      'POUNDS': 'lb',
-      'OUNCES': 'oz',
-      'GRAMS': 'g',
-      'KILOGRAMS': 'kg',
-    };
-
-    return unitMap[unit.toUpperCase()] || 'lb';
-  }
-
-  /**
-   * Parse weight value from string to number
-   */
-  private parseWeight(weight: string | null): number | undefined {
-    if (!weight) return undefined;
-
-    const parsed = parseFloat(weight);
-    if (isNaN(parsed) || parsed < 0) {
-      return undefined;
-    }
-
-    return parsed;
   }
 
   /**
@@ -960,12 +956,15 @@ export class ShopifyPublishService {
     }
 
     const images: ShopifyProductInput["images"] = [];
+    // Per-image alt text from metadata.imageAlts; product title only as fallback (#7)
+    const alts = readImageAlts(product.metadata);
 
     for (const url of product.images) {
+      const alt = altForImage(url, alts, product.title || "");
       if (url.startsWith("http://") || url.startsWith("https://")) {
         // External URL - ensure HTTPS for Shopify compatibility
         const secureUrl = url.replace(/^http:\/\//, "https://");
-        images.push({ src: secureUrl, alt: product.title || "" });
+        images.push({ src: secureUrl, alt });
       } else if (url.startsWith("/uploads/")) {
         // Local upload - read file from disk and send as base64
         try {
@@ -973,7 +972,7 @@ export class ShopifyPublishService {
           if (fs.existsSync(filePath)) {
             const fileData = fs.readFileSync(filePath);
             const base64 = fileData.toString("base64");
-            images.push({ attachment: base64, alt: product.title || "" });
+            images.push({ attachment: base64, alt });
           } else {
             console.warn(`[Publish] Local image not found, skipping: ${filePath}`);
           }
@@ -982,7 +981,7 @@ export class ShopifyPublishService {
         }
       } else {
         // Unknown format - try as src anyway
-        images.push({ src: url, alt: product.title || "" });
+        images.push({ src: url, alt });
       }
     }
 
@@ -1080,23 +1079,9 @@ export class ShopifyPublishService {
       }
     }
 
-    if (product.metaTitle) {
-      metafields.push({
-        namespace: "seo",
-        key: "title_tag",
-        value: product.metaTitle,
-        type: "single_line_text_field",
-      });
-    }
-
-    if (product.metaDescription) {
-      metafields.push({
-        namespace: "seo",
-        key: "description_tag",
-        value: product.metaDescription,
-        type: "multi_line_text_field",
-      });
-    }
+    // SEO title/description are NOT metafields here: they are set through the
+    // GraphQL `seo` input in syncSeoToShopify(). The old `seo.title_tag` /
+    // `seo.description_tag` metafields were a custom namespace with no SEO effect.
 
     if (product.focusKeyword) {
       metafields.push({
@@ -1117,6 +1102,80 @@ export class ShopifyPublishService {
     }
 
     return metafields.length > 0 ? metafields : undefined;
+  }
+
+  /**
+   * Set the product's search-engine title/description through the GraphQL
+   * `seo` input (Shopify stores these as global.title_tag / global.description_tag).
+   *
+   * Decision B: Shopify wins, per field. The live `seo` is read first and only
+   * the empty fields are written, so a live (often hand-edited) SEO title or
+   * description is never replaced. If the read fails, nothing is written
+   * (fail closed) and a warning is returned.
+   *
+   * Non-blocking like the category sync, but a failure is returned as a warning
+   * so the caller can surface it instead of reporting a clean publish.
+   */
+  private async syncSeoToShopify(
+    product: Product,
+    shopifyProductId: string
+  ): Promise<string | null> {
+    const local = buildSeoInput(product);
+    if (!local) return null;
+
+    const shopifyGid = shopifyProductId.startsWith("gid://")
+      ? shopifyProductId
+      : `gid://shopify/Product/${shopifyProductId}`;
+
+    let seo;
+    try {
+      const live = await this.makeGraphQLRequest<{
+        product: { seo: { title: string | null; description: string | null } | null } | null;
+      }>(`query ProductSeo($id: ID!) { product(id: $id) { seo { title description } } }`, { id: shopifyGid });
+      if (!live.product) {
+        return "SEO title/description not saved on Shopify: product not found when reading its current SEO";
+      }
+      // B: only fields that are empty on Shopify; then the gate: only values
+      // that pass the SEO rules (a skipped field stays as Shopify has it)
+      seo = gateSeoWrite(decideSeoWrite(local, live.product.seo ?? {}), {
+        productId: product.id,
+        title: product.title,
+        vendor: product.vendor,
+        description: product.description,
+      });
+    } catch (error) {
+      console.warn(`[SeoSync] Could not read live SEO for product ${product.id}; not writing SEO:`, error);
+      return `SEO title/description not saved on Shopify: could not read the current SEO (${error instanceof Error ? error.message : String(error)})`;
+    }
+    if (!seo) return null; // Shopify already has both values: keep them
+
+    const mutation = `
+      mutation productUpdate($input: ProductInput!) {
+        productUpdate(input: $input) {
+          product { id seo { title description } }
+          userErrors { field message }
+        }
+      }
+    `;
+
+    try {
+      const result = await this.makeGraphQLRequest<{
+        productUpdate: {
+          product: { id: string; seo: { title: string | null; description: string | null } } | null;
+          userErrors: Array<{ field: string[]; message: string }>;
+        };
+      }>(mutation, { input: { id: shopifyGid, seo } });
+
+      const errors = result.productUpdate?.userErrors ?? [];
+      if (errors.length > 0) {
+        console.warn(`[SeoSync] Shopify rejected SEO for product ${product.id}:`, errors);
+        return `SEO title/description not saved on Shopify: ${errors.map((e) => e.message).join("; ")}`;
+      }
+      return null;
+    } catch (error) {
+      console.warn(`[SeoSync] Failed to sync SEO for product ${product.id}:`, error);
+      return `SEO title/description not saved on Shopify: ${error instanceof Error ? error.message : String(error)}`;
+    }
   }
 
   /**

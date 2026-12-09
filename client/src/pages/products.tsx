@@ -63,6 +63,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import type { Product } from "@shared/schema";
+import { publishAsActiveFor } from "@/lib/publish-status";
 
 type StatusFilter = "all" | "local_draft" | "draft" | "active" | "archived";
 type ViewMode = "table" | "grid";
@@ -260,11 +261,18 @@ export default function ProductsPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/products/list"] });
       queryClient.invalidateQueries({ queryKey: ["/api/products/stats"] });
       toast({
-        title: "✅ Published to Shopify",
-        description: `Product published successfully as ${data.shopifyProductId ? "draft" : "active"}.`,
+        title: data.isUpdate ? "✅ Updated on Shopify" : "✅ Published to Shopify",
+        description: data.message || "Product sent to Shopify.",
       });
       if (data.sizeChartNotice) {
         toast({ title: "📏 Size chart left out", description: data.sizeChartNotice });
+      }
+      if (Array.isArray(data.warnings) && data.warnings.length > 0) {
+        toast({
+          title: "Published with warnings",
+          description: data.warnings.join("\n"),
+          variant: "destructive",
+        });
       }
     },
     onError: (error: Error) => {
@@ -622,12 +630,12 @@ export default function ProductsPage() {
                                   Publish to Shopify
                                 </DropdownMenuItem>
                               ) : product.publishStatus === "published" ? (
-                                <DropdownMenuItem onClick={() => handlePublishProduct(product.id, false)}>
+                                <DropdownMenuItem onClick={() => handlePublishProduct(product.id, publishAsActiveFor(product))}>
                                   <RefreshCw className="mr-2 h-4 w-4" />
                                   Update on Shopify
                                 </DropdownMenuItem>
                               ) : product.publishStatus === "failed" ? (
-                                <DropdownMenuItem onClick={() => handlePublishProduct(product.id, false)}>
+                                <DropdownMenuItem onClick={() => handlePublishProduct(product.id, publishAsActiveFor(product))}>
                                   <AlertCircle className="mr-2 h-4 w-4" />
                                   Retry Publish to Shopify
                                 </DropdownMenuItem>

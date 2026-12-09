@@ -12,6 +12,7 @@ import { descriptionMayHaveChart, SIZE_CHART_NOTICE } from "../services/size-cha
 import { generateCheckedTitles } from "../services/title-check.js";
 import { generateCheckedDescription } from "../services/description-check.js";
 import { applyFlatNote, chartSaysFlat } from "../../shared/description-rules";
+import { generateMetaTagsWithRules } from "../services/meta-tags-generator.js";
 
 /** Shopify GraphQL for the size_chart_rule read; null if Shopify is not configured (= rules unreadable). */
 async function sizeChartRulesGql() {
@@ -82,42 +83,6 @@ Return ONLY 5 keywords, one per line. No numbering, no explanations. Each keywor
   return text.split('\n').map((k: string) => k.trim()).filter((k: string) => k.length > 0).slice(0, 5);
 }
 
-/**
- * Generate meta tags with the OpenAI backup
- */
-async function generateMetaWithBackup(params: any): Promise<any> {
-  const prompt = `You are an SEO expert. Generate meta tags for this product:
-
-Product: ${params.productName || params.title}
-Brand: ${params.brand || params.vendorName || 'Not specified'}
-Category: ${params.category || 'Not specified'}
-Focus Keyword: ${params.focusKeyword || params.productName || params.title}
-
-Generate:
-1. Five meta title variations (50-60 characters each)
-2. One meta description (130-150 characters)
-
-Format your response EXACTLY as:
-TITLES:
-1. [title]
-2. [title]
-3. [title]
-4. [title]
-5. [title]
-DESCRIPTION: [description]`;
-
-  const text = await callBackup(prompt, 500);
-
-  const titles = text.split('\n')
-    .filter((line: string) => /^\d\./.test(line.trim()))
-    .map((line: string) => line.replace(/^\d\.\s*/, '').trim())
-    .slice(0, 5);
-
-  const descMatch = text.match(/DESCRIPTION:\s*(.+)/i);
-  const description = descMatch ? descMatch[1].trim() : '';
-
-  return { metaTitles: titles, metaDescription: description };
-}
 
 /**
  * Generate collection description with the OpenAI backup
@@ -523,7 +488,8 @@ export function registerAiContentRoutes(
         try {
           verifyBackup('Gemini quota exceeded');
           console.log('🔄 Gemini quota exceeded, using the OpenAI backup for meta tags...');
-          const metaTags = await generateMetaWithBackup(req.body);
+          // Same prompt, rules and regeneration as the Gemini path (D1)
+          const metaTags = await generateMetaTagsWithRules(req.body, (prompt) => callBackup(prompt, 800));
           return res.json({ ...metaTags, provider: 'openai', fallback: true });
         } catch (fallbackErr: any) {
           return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and the OpenAI backup failed' });
