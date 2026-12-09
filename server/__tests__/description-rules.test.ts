@@ -232,3 +232,25 @@ describe("generateCheckedDescription", () => {
     expect(r.descriptionProblems).toEqual([]);
   });
 });
+
+describe("ChatDev F4: the matched fact itself must be in our data", () => {
+  const ctx = (dataText: string) => ({ focusKeyword: "stacked jeans", dataText, hasBrandData: false });
+  const html = (s: string) => `<p>These stacked jeans ${s}.</p>`;
+  const flagged = (text: string, data: string) => checkDescription(html(text), ctx(data)).filter((c) => !c.startsWith("keyword"));
+
+  it("'button fly' does not pass on data 'zip fly'", () => {
+    expect(flagged("have a button fly", "zip fly closure")).toEqual(["feature:'button fly' not in our data"]);
+  });
+  it("'dry clean only' does not pass on data 'machine wash'", () => {
+    expect(flagged("are dry clean only", "machine wash cold")).toEqual(["care:'dry clean' not in our data"]);
+  });
+  it("'runs small' does not pass on data 'true to size'", () => {
+    expect(flagged("runs small", "fits true to size")).toEqual(["fit:'runs small' not in our data"]);
+  });
+  it("true synonyms still pass: spandex/elastane, zipper/zip, pockets/pocket", () => {
+    expect(flagged("have elastane, a zipper and two pockets", "98% cotton 2% spandex, zip fly, 5 pocket")).toEqual([]);
+  });
+  it("two facts of one group: each is checked, not only the first", () => {
+    expect(flagged("are machine wash and dry clean", "machine wash cold")).toEqual(["care:'dry clean' not in our data"]);
+  });
+});

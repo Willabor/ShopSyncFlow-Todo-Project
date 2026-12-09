@@ -138,6 +138,25 @@ const FACT_WORDS: { word: RegExp; code: string }[] = [
   { word: /\bfactory\b|\bspec sheets?\b|\bofficial spec/i, code: "source:'factory/spec'" },
 ];
 
+/**
+ * One name per fact, so only true synonyms count as the same fact:
+ * spandex = elastane = lycra, zipper = zip, stretchy = stretch, pockets = pocket,
+ * drawcord = drawstring, runs big = runs large, spec sheets = spec sheet.
+ * Different facts stay different: zip vs button fly, machine wash vs dry clean,
+ * true to size vs runs small.
+ */
+export function canonFact(phrase: string): string {
+  const p = phrase.toLowerCase().replace(/\s+/g, " ").trim();
+  if (/^(spandex|elastane|lycra)$/.test(p)) return "elastane";
+  if (p === "zipper") return "zip";
+  if (p === "stretchy") return "stretch";
+  if (p === "pockets") return "pocket";
+  if (p === "drawcord") return "drawstring";
+  if (p === "runs big") return "runs large";
+  if (p === "spec sheets") return "spec sheet";
+  return p;
+}
+
 export interface DescriptionContext {
   focusKeyword?: string | null;
   /** The selected product title; the description names the product by it. */
@@ -197,9 +216,14 @@ export function checkDescription(html: string, ctx: DescriptionContext): string[
     }
   }
 
+  // F4 (ChatDev): every fact phrase in the text must be in our data ITSELF, not just
+  // some member of its group ('button fly' does not pass on data 'zip fly').
   for (const f of FACT_WORDS) {
-    const m = text.match(f.word);
-    if (m && !f.word.test(data)) codes.push(`${f.code.split(":")[0]}:'${m[0].toLowerCase()}' not in our data`);
+    const all = new RegExp(f.word.source, "gi");
+    const inData = new Set(Array.from(data.matchAll(all), (m) => canonFact(m[0])));
+    for (const m of text.matchAll(all)) {
+      if (!inData.has(canonFact(m[0]))) codes.push(`${f.code.split(":")[0]}:'${m[0].toLowerCase()}' not in our data`);
+    }
   }
 
   if (!ctx.hasBrandData && /about the brand/i.test(text)) codes.push("brand:section without brand data");
