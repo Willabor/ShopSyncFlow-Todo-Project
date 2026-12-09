@@ -58,6 +58,8 @@ services:
       - ./server/uploads:/app/server/uploads
       # Persist logs
       - ./logs:/app/logs
+      # Persist uploaded size-chart pictures (A5)
+      - ./attached_assets/size-charts:/app/attached_assets/size-charts
 
     logging:
       driver: "json-file"
