@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { geminiModel } from './ai/gemini-model.js';
+import { cleanFitGuidance } from '../../shared/description-rules';
 import {
   TITLE_FORMAT,
   divisionLabel,
@@ -324,15 +325,12 @@ export async function generateProductTitles(params: GenerateTitleParams): Promis
 /**
  * Generate 3 product description variations in different tones
  */
-export async function generateProductDescriptions(params: GenerateDescriptionParams): Promise<string[]> {
-  if (!genAI) {
-    throw new Error('Gemini API not initialized. Please set GEMINI_API_KEY in environment.');
-  }
-
-  const model = genAI.getGenerativeModel({
-    model: geminiModel()
-  });
-
+/**
+ * The description prompt (one place, used by Gemini and the OpenAI backup).
+ * Only-our-data rule, walkthrough 2026-12-09; the result is also checked in code
+ * (shared/description-rules.ts checkDescription).
+ */
+export function buildDescriptionPrompt(params: GenerateDescriptionParams & { retryFeedback?: string[] }): string {
   const toneDescriptions = {
     professional: 'formal, factual, informative, business-like',
     casual: 'friendly, conversational, approachable, relatable',
@@ -344,6 +342,15 @@ export async function generateProductDescriptions(params: GenerateDescriptionPar
   // This ensures description uses the optimized title, not the raw product name
   const productTitle = params.selectedTitle || params.productName;
   const keyword = params.targetKeyword || productTitle;
+  // The closing names the product by the selected title, never the raw product name (Speedy #3)
+  const closingName = params.selectedTitle || keyword;
+
+  // Only-our-data rule (walkthrough 2026-12-09): a section is written only when we have its facts.
+  const fit = cleanFitGuidance(params.sizeData?.fitGuidance);
+  const material = params.enrichedData?.materialComposition || params.material || '';
+  const care = params.enrichedData?.careInstructions || params.careInstructions || '';
+  const brandText = params.brandData?.description || params.brandData?.specialty || params.enrichedData?.brandDescription || '';
+  const hasMaterialSection = !!(material || care);
 
   // Format color to Title Case (SEO best practice)
   const colorFormatted = params.color ? toTitleCase(params.color) : '';
@@ -355,68 +362,36 @@ ${params.imageUrl ? `
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 A PRODUCT IMAGE IS INCLUDED BELOW. You MUST analyze it FIRST before writing.
 
-🚨 CRITICAL RULE: DESCRIBE WHAT YOU ACTUALLY SEE - NOT WHAT YOU THINK SHOULD BE THERE
+🚨 CRITICAL RULE: DESCRIBE ONLY WHAT A PERSON CAN SEE IN THE PHOTO
 
-Step 1: LOOK AT THE IMAGE and identify:
+You MAY use from the photo:
+- Color and wash (e.g. "black", "faded black wash")
+- Silhouette you can see (stacked hem, flared leg, tapered, cropped)
+- Visible damage or finish (rips, distressing, fraying)
+- Graphics, prints, visible text or logos (describe what they show)
 
-**COLOR ANALYSIS** (MANDATORY):
-- PRIMARY color(s): What is the EXACT shade you see? (cream, taupe, sand, khaki, olive, charcoal, navy, burgundy, etc.)
-- SECONDARY colors: Any accent colors, contrast stitching, panels, trim?
-- Color tone: Muted/faded, vibrant/saturated, earth tones, neutral?
-- Example: "The taupe cream colorway has warm beige undertones with cream ribbing at the waistband and cuffs"
+You must NEVER take these from a photo (they are only allowed when listed in the product data below):
+- Fabric, material, weight or texture claims (cotton, denim, fleece, stretch, soft, heavyweight)
+- Pockets, closures, zippers, drawstrings, waistband construction
+- Fit, comfort or sizing claims (true to size, room to grow, flexible, relaxed)
 
-**FABRIC TEXTURE** (What you can SEE):
-- Surface appearance: Smooth, brushed, fleece, ribbed, textured, waffle-knit?
-- Thickness: Lightweight, midweight, heavyweight, plush?
-- Finish: Matte, slight sheen, distressed, washed?
-- Example: "The fleece fabric has a soft brushed surface texture visible in the close-up"
-
-**SILHOUETTE & FIT DETAILS** (Visible in image):
-- Overall shape: Tapered, straight, wide-leg, stacked, cropped?
-- Rise: Low-rise, mid-rise, high-rise (visible from waistband placement)?
-- Leg opening: Narrow, regular, wide, elasticated cuffs?
-- Unique cut features: Dropped crotch, cargo pockets, articulated knees?
-- Example: "The stacked silhouette shows pronounced bunching at the ankles from the extended inseam"
-
-**CONSTRUCTION DETAILS YOU CAN SEE**:
-- Waistband style: Elastic with drawcord, ribbed, flat-front?
-- Drawcord details: Flat laces, round cords, metal tips, contrast color?
-- Pockets: Side seam, slant, cargo, back pockets visible?
-- Stitching: Contrast stitching, flatlock seams, decorative topstitching?
-- Hardware: Metal eyelets, zippers, snaps visible?
-- Example: "Metal-tipped flat drawstrings extend from the ribbed elastic waistband"
-
-**GRAPHICS/PRINTS/BRANDING** (if ANY visible):
-- Logos: Where placed? Size? Style (embroidered, screen print, patch)?
-- Graphics: DESCRIBE what you see (not "bold graphic" but "skull with roses")
-- Text: What does it say? Font style?
-- If NONE visible: State "clean, logo-free design" or "minimal branding"
-- Example: "Small embroidered brand logo on left thigh" OR "No visible graphics - clean minimalist aesthetic"
-
-**STYLING/AESTHETIC VIBE**:
-- What culture/scene does this fit? (streetwear, athleisure, workwear, prep, grunge, Y2K)
-- Era/inspiration: 90s, vintage, modern minimalist, retro athletic?
-- Example: "Modern streetwear aesthetic with stacked jogger styling popular in urban fashion"
-
-⚠️ REJECTION CRITERIA - Your description will be REJECTED if you use:
-- ❌ "unique design" without describing WHAT makes it unique
-- ❌ "bold graphics" without describing WHAT the graphic shows
-- ❌ "eye-catching style" without describing WHAT catches the eye
-- ❌ "premium look" without describing WHAT looks premium
-- ❌ ANY generic phrase not backed by specific visual observation
-
-✅ APPROVED: "The taupe cream fleece has a soft brushed texture with ribbed elastic waistband and metal-tipped drawcords. The stacked silhouette creates pronounced bunching at the ankles."
-❌ REJECTED: "These pants have a unique design and bold style that will make you stand out."
-
-YOU MUST weave 3-5 specific visual observations from the image into your opening paragraphs and Key Features section.
+Use 1-3 visible observations where they help. Never describe something you cannot clearly see.
 ` : ''}
 ${params.enrichedData ? '\n⭐ CRITICAL: You have TWO data sources below - BOTH are valuable:\n1. **Vendor Description** (CSV file) - May contain sizing notes, fit recommendations, and general product info\n2. **Brand Website Data** (scraped from official site) - MOST ACCURATE for technical specs like material, care instructions, and features\n\nIMPORTANT RULES:\n- For technical specs (material, care, features): ALWAYS use Brand Website Data if available\n- For additional context (fit notes, styling tips): Use Vendor Description to supplement\n- If there are conflicts: Brand Website Data takes priority\n- Combine the best information from both sources\n' : ''}
+🚫 FACTS RULE (MOST IMPORTANT - overrides every example below):
+- Every fact must come from the Product Information below, or be visible in the photo (see the photo rules).
+- If a fact is not given, leave it out. Do not guess. Examples below show FORMAT only, never facts to copy.
+- Never write fabric, care instructions, pockets, stretch, fit or sizing advice, brand history,
+  or where a size chart came from (files, factories, spec sheets) unless that exact fact is given below.
+- Fewer true sentences are better than more invented ones. There is no minimum length.
+
 Product Information:
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 🎯 **PRODUCT TITLE (USE THIS IN DESCRIPTION)**: "${productTitle}"
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ⚠️ MANDATORY: Use "${productTitle}" as the product name in your description.
-   This is the SEO-optimized title - use it in opening paragraph, closing, and throughout.
+   This is the SEO-optimized title - use it in the opening paragraph and the closing.
+${params.selectedTitle && params.productName ? `   Never call the product "${params.productName}" (the old product name).` : ''}
 
 - Category: ${params.category}
 - Brand: ${params.brand || 'Not specified'}
@@ -436,7 +411,7 @@ ${params.sizeData ? `
 📏 SIZE & FIT DATA (From Brand Size Chart)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ${params.sizeData.sizesAvailable ? `✓ Available Sizes: ${params.sizeData.sizesAvailable.join(', ')}` : ''}
-${params.sizeData.fitGuidance ? `✓ Fit Guidance (USE THIS): ${params.sizeData.fitGuidance}` : ''}
+${fit.fit ? `✓ Fit Guidance (USE THIS): ${fit.fit}` : '✗ Fit guidance: none given - write NO fit or sizing advice'}
 ${params.sizeData.sizeChartTable ? `
 ✓ SIZE CHART TABLE (MANDATORY - EMBED THIS IN YOUR DESCRIPTION):
 
@@ -486,7 +461,7 @@ ${params.enrichedData.brandDescription ? `✓ Brand Description: ${params.enrich
 
 CRITICAL APPAREL DESCRIPTION RULES YOU MUST FOLLOW:
 
-1. **Length**: 250-300 words (optimal for apparel product pages)
+1. **Length**: as long as the facts allow (usually 120-300 words). Never add filler to reach a length.
 2. **Product Title First**: "${productTitle}" MUST appear in the FIRST 5 WORDS of your description
 3. **Benefits Over Features**: Lead with WHY customer needs this (emotion/aspiration), then WHAT it is (specs)
 4. **Keyword Density**: Use keyword 2-3 times total (0.5-2.5% density)
@@ -499,10 +474,10 @@ CRITICAL APPAREL DESCRIPTION RULES YOU MUST FOLLOW:
 7. **Structure** (Benefits-First Approach):
    - Product Description paragraphs (opening hook, benefits, features & quality)
    - Product Features list (Feature + Benefit format: "What it is: Why it matters")
-   - Size & Fit list (fit type, sizing guide, available sizes)
-   - Material list (fabric, care instructions, style number, color, fit type)
-   - About the Brand paragraph (2-3 sentences about the brand)
-   - Closing CTA (call-to-action with urgency)
+   - Size & Fit list (only facts given: fit guidance, available sizes)
+   - ${hasMaterialSection ? 'Material' : 'Product Details'} list (only facts given: fabric, care, style number, color)
+   ${brandText ? '- About the Brand paragraph (from the brand data given)' : '- NO About the Brand section (no brand data given)'}
+   - Closing CTA
 
 APPAREL-SPECIFIC REQUIREMENTS:
 
@@ -516,22 +491,20 @@ Feature + Benefit Format (MANDATORY):
 - ❌ WRONG: "Reflective detailing"
 - ✅ CORRECT: "Reflective Accents: Stand out and stay visible after dark"
 
-- ❌ WRONG: "100% cotton"
-- ✅ CORRECT: "Premium Cotton: Soft, breathable fabric keeps you cool all day"
+- ❌ WRONG: "Stacked hem"
+- ✅ CORRECT: "Stacked Hem: Extra length bunches at the ankle for a stacked look"
 
-${params.sizeData ? `Size & Fit (MANDATORY for Apparel):
-- Include fit type (Baggy, Slim, Regular, Oversized, etc.)
-- Include material composition and care instructions
-- Use sizing guidance ("True to size" or "Runs small/large")` : `Size & Fit Section: SKIP - This is an Accessories product without size charts.
+${params.sizeData ? `Size & Fit:
+- Only the fit guidance and sizes given above. No fit type, sizing advice or growth room unless given.` : `Size & Fit Section: SKIP - This is an Accessories product without size charts.
 - DO NOT include a Size & Fit section in the description.
 - Focus on Key Features and Product Details instead.`}
 
 CRITICAL CAPITALIZATION RULES (SEO Best Practices):
 
 **For Paragraph Text (Use Sentence Case)**:
-- ✅ CORRECT: "This premium fleece hoodie combines comfort with style."
-- ❌ WRONG: "This Premium Fleece Hoodie Combines Comfort With Style." (Title Case in paragraph)
-- ❌ VERY WRONG: "THIS PREMIUM FLEECE HOODIE COMBINES COMFORT WITH STYLE." (ALL CAPS)
+- ✅ CORRECT: "These ripped jeans give you a stacked look."
+- ❌ WRONG: "These Ripped Jeans Give You A Stacked Look." (Title Case in paragraph)
+- ❌ VERY WRONG: "THESE RIPPED JEANS GIVE YOU A STACKED LOOK." (ALL CAPS)
 
 **For Product Attributes (Use Title Case)**:
 - ✅ CORRECT: Concrete gray, Space Gray, Navy Blue, Olive Green
@@ -543,8 +516,8 @@ CRITICAL CAPITALIZATION RULES (SEO Best Practices):
 - ❌ WRONG: "KEY FEATURES" (ALL CAPS)
 
 **For Bold Terms**: Use Title Case or Sentence Case (NOT ALL CAPS)
-- ✅ CORRECT: <strong>Premium Cotton</strong>
-- ❌ WRONG: <strong>PREMIUM COTTON</strong>
+- ✅ CORRECT: <strong>Distressed Rips</strong>
+- ❌ WRONG: <strong>DISTRESSED RIPS</strong>
 
 Generate 1 product description in ${tone} tone that follows ALL rules above.
 
@@ -553,7 +526,7 @@ EXACT HTML STRUCTURE TO FOLLOW:
 CRITICAL: Shopify automatically generates <h1> tag from Product Title field.
 DO NOT include product title or <h1> tag in description. Start directly with <p> tag.
 
-HTML Output Format (320-350 words total):
+HTML Output Format (length follows the facts; no minimum):
 
 ⚠️ YOAST SEO PARAGRAPH LENGTH REQUIREMENTS (CRITICAL):
 - MAXIMUM 150 WORDS PER PARAGRAPH (Yoast standard)
@@ -573,51 +546,46 @@ HTML Output Format (320-350 words total):
 
 <p>[Opening Hook - 2-3 SHORT, DIRECT sentences. Sentence 1: Include the product title "${productTitle}" wrapped in <strong> tags in first 10 words for emphasis. NO transition words at start (no "Moreover," "Additionally," etc.). MAX 35 words total]
 
-Example: "The <strong>${productTitle}</strong> brings modern streetwear style to your wardrobe. You'll enjoy premium comfort and standout design. These pants deliver the perfect blend of function and fashion."</p>
+Example (format only): "The <strong>${productTitle}</strong> brings a stacked streetwear look to your wardrobe. The ripped details stand out."</p>
 
 <p>[Benefits - 2-3 PUNCHY sentences. Focus on why customer needs this. NO transition words at sentence start. MAX 40 words total]
 
-Example: "You'll turn heads with the relaxed baggy fit. The durable fabric withstands daily wear. Reflective details keep you visible after dark."</p>
+Example (format only): "You'll turn heads with the ripped knees. The black wash goes with everything."</p>
 
-<p>[Features & Quality - 2 SHORT sentences. Highlight 1-2 key features. Direct language. MAX 30 words total]
-
-Example: "The nylon ripstop fabric provides exceptional durability. Elastic waistband ensures a comfortable, adjustable fit all day."</p>
+<p>[Features - 1-2 SHORT sentences about features GIVEN above or visible in the photo. Leave this paragraph out if there are none. MAX 30 words total]</p>
 
 <h2>Product Features</h2>
 <ul>
-  <li><strong>[Feature 1]:</strong> [Clear benefit explanation - 10-15 words. Use descriptive language]</li>
-  <li><strong>[Feature 2]:</strong> [How it improves your experience - 10-15 words. Use descriptive adjectives]</li>
-  <li><strong>[Feature 3]:</strong> [Practical benefit with detail - 10-15 words. Be specific]</li>
-  <li><strong>[Feature 4]:</strong> [Emotional or comfort benefit - 10-15 words. Use descriptive words]</li>
-  <li><strong>[Feature 5]:</strong> [Additional quality feature - 10-15 words. Mention durability or style]</li>
+  <li><strong>[Feature]:</strong> [benefit - 10-15 words]</li>
+  ... one <li> per feature that is GIVEN above or clearly visible in the photo. 2-6 items.
+  If only 2 facts exist, write 2 items. Never invent a feature to fill the list.
 </ul>
 
 ${params.sizeData ? `<h2>Size &amp; Fit</h2>
 <ul>
-  <li><strong>Fit Style:</strong> [Direct fit description - 10-15 words. ${params.sizeData?.fitGuidance ? `Use this guidance: "${params.sizeData.fitGuidance}"` : 'Start with fit type, NOT transition word. Example: "Features a relaxed baggy fit for comfortable streetwear style."'}]</li>
-  <li><strong>Sizing Guide:</strong> [Size tips - 10-15 words. ${params.sizeData?.fitGuidance ? `Incorporate fit guidance provided above.` : 'Example: "True to size, select your regular size for best fit."'}]</li>
+${fit.fit ? `  <li><strong>Fit Style:</strong> [Use this fit guidance, nothing more: "${fit.fit}"]</li>` : ''}
 ${params.sizeData?.sizesAvailable ? `  <li><strong>Available Sizes:</strong> ${params.sizeData.sizesAvailable.join(', ')}</li>` : ''}
 </ul>` : ''}
 
-<h2>Material</h2>
+<h2>${hasMaterialSection ? 'Material' : 'Product Details'}</h2>
 <ul>
-  <li><strong>Fabric:</strong> [Material composition - 10-15 words. ${params.enrichedData?.materialComposition ? `Use: "${params.enrichedData.materialComposition}"` : params.material ? `Use: "${params.material}"` : 'Example: "Made from 100% polyester for durability and comfort."'}]</li>
-  <li><strong>Care Instructions:</strong> [Care info - 10-15 words. ${params.enrichedData?.careInstructions ? `Use: "${params.enrichedData.careInstructions}"` : params.careInstructions ? `Use: "${params.careInstructions}"` : 'Example: "Machine wash cold, tumble dry low for easy care."'}]</li>
+${material ? `  <li><strong>Fabric:</strong> [Use exactly: "${material}"]</li>` : ''}
+${care ? `  <li><strong>Care Instructions:</strong> [Use exactly: "${care}"]</li>` : ''}
 ${params.styleNumber ? `  <li><strong>Style Number:</strong> ${params.styleNumber}</li>` : ''}
 ${params.color ? `  <li><strong>Color:</strong> ${params.color}</li>` : ''}
 ${params.fitType ? `  <li><strong>Fit Type:</strong> ${params.fitType}</li>` : ''}
 </ul>
 
-<h2>About the Brand</h2>
-${params.brandData && (params.brandData.description || params.brandData.specialty) ? `<p>[Write 2-3 sentences about the brand "${params.brandData.name}". ${params.brandData.description ? `Use this brand description: "${params.brandData.description}"` : ''} ${params.brandData.specialty ? `Mention their specialty: ${params.brandData.specialty}.` : ''} ${params.brandData.foundedYear ? `Founded in ${params.brandData.foundedYear}.` : ''} ${params.brandData.targetAudience ? `Designed for ${params.brandData.targetAudience}.` : ''} Keep it concise and relevant to the product. MAX 50 words.]</p>` : `<p>[Write 2-3 sentences about the brand "${params.brand || 'this brand'}". Describe what they are known for in the fashion/apparel industry. Keep it concise and relevant to the product. MAX 50 words.]</p>`}
+${brandText ? `<h2>About the Brand</h2>
+<p>[2-3 sentences about the brand "${params.brandData?.name || params.brand}", using ONLY this brand text: "${brandText}"${params.brandData?.foundedYear ? `, founded ${params.brandData.foundedYear}` : ''}. MAX 50 words.]</p>` : '(No About the Brand section: no brand data was given.)'}
 
-<p>[Closing - 2 SHORT sentences. Summarize main benefit. Use <strong> tags around product name if mentioned. NO transition words (no "Finally," "In conclusion," "Overall"). MAX 25 words total]
+<p>[Closing - 2 SHORT sentences. Name the product as "${closingName}" in <strong> tags - never by any other name. Include the focus keyword "${keyword}". NO transition words. MAX 25 words total]
 
-Example: "These <strong>${keyword}</strong> combine street-ready style with all-day comfort. Built to last and designed to impress."</p>
+Example (format only): "The <strong>${closingName}</strong> keep your look sharp."</p>
 
 <p>[CTA - 1-2 DIRECT sentences. Strong urgency. NO transition words (no "Therefore," "So,"). MAX 20 words total]
 
-Example: "Upgrade your streetwear collection today. Get yours now and experience premium quality."</p>
+Example (format only): "Add them to your rotation today."</p>
 
 HTML FORMATTING RULES:
 - ❌ DO NOT include <h1> tag (Shopify already generates this from Product Title)
@@ -629,12 +597,11 @@ HTML FORMATTING RULES:
 - ✅ ESCAPE special characters: Use &amp; for &, &quot; for ", &lt; for <, &gt; for >
 - ✅ CLOSE all tags properly (<p>...</p>, <h2>...</h2>, <ul>...</ul>)
 - ✅ NEST tags properly (ul > li, not backwards)
-- ✅ ALWAYS include Material section with fabric composition (critical for SEO)
-- ✅ ALWAYS include About the Brand section
+- ✅ Include a section ONLY when its facts are given (see the FACTS RULE)
 
 **List Requirements** (CRITICAL - Yoast checks for bullet/numbered lists):
-- MUST include at least 3 <ul> lists in the HTML
-- Each list MUST have at least 4-5 <li> items
+- Use <ul> lists for features and details (Yoast checks for lists)
+- A list has as many <li> items as there are facts - never pad a list
 - Lists MUST be properly formatted: <ul><li>text</li><li>text</li></ul>
 - NO extra spacing or line breaks inside <ul> tags
 - Example: <h2>Product Features</h2><ul><li><strong>Feature:</strong> Description</li></ul>
@@ -642,15 +609,12 @@ HTML FORMATTING RULES:
 YOAST SEO REQUIREMENTS (CRITICAL - MUST MEET ALL):
 
 **Content Length**:
-- MINIMUM: 300 words (Yoast requirement - MUST meet!)
-- TARGET: 310-340 words for optimal SEO
-- Count all words including headings and list items
-- If total is under 300 words, ADD MORE CONTENT to paragraphs
+- No minimum. Write what the facts support; never add content to reach a word count.
 
 **Keyword Density** (Focus Keyword: "${keyword}"):
 - Use the EXACT focus keyword "${keyword}" at least 3-4 times in the content
 - Target density: 1.0-2.5% (for 300 words, use keyword 3-7 times)
-- MUST appear in: First paragraph (100% match), at least 2 other places
+- MUST appear in: First paragraph (100% match, word for word), and the closing paragraph
 - First paragraph MUST contain the COMPLETE focus keyword within first 20 words
 
 **Paragraph Length** (CRITICAL - Yoast FAILS if paragraph over 150 words):
@@ -694,7 +658,24 @@ YOAST SEO REQUIREMENTS (CRITICAL - MUST MEET ALL):
 - Use direct "you" language: "You'll feel great" NOT "You'll feel comfortable"
 - CRITICAL: To achieve Flesch 60+, make sentences shorter and words simpler than current output
 
+${params.retryFeedback?.length ? `
+YOUR PREVIOUS DESCRIPTION BROKE THESE RULES - fix them (remove the invented facts, do not replace them with others):
+${params.retryFeedback.map((f) => `- ${f}`).join('\n')}
+` : ''}
 Return ONLY the HTML description. No markdown, no title, no explanations. Pure HTML only.`;
+  return prompt;
+}
+
+export async function generateProductDescriptions(params: GenerateDescriptionParams & { retryFeedback?: string[] }): Promise<string[]> {
+  if (!genAI) {
+    throw new Error('Gemini API not initialized. Please set GEMINI_API_KEY in environment.');
+  }
+
+  const model = genAI.getGenerativeModel({
+    model: geminiModel()
+  });
+
+  const prompt = buildDescriptionPrompt(params);
 
   try {
     let result;

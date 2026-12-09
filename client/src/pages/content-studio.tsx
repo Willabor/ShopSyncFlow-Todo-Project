@@ -31,6 +31,7 @@ import { ProductMatchSelector } from "@/components/ProductMatchSelector";
 import { ComparisonCard } from "@/components/ComparisonCard";
 import type { ProductMatch } from "@/hooks/use-product-enrichment";
 import { TITLE_FORMAT, describeTitleProblem } from "@shared/title-rules";
+import { describeDescriptionProblem } from "@shared/description-rules";
 
 export default function ContentStudio() {
   const { user } = useAuth();
@@ -1826,6 +1827,9 @@ function AIGeneratorPanel({
   // One notice above the titles (e.g. no Focus Keyword set), instead of a mark on each title
   const [titleNotice, setTitleNotice] = React.useState<string | null>(null);
 
+  // Rule check of the generated description (shared/description-rules.ts)
+  const [descriptionCheck, setDescriptionCheck] = React.useState<{ problems: string[]; notice: string | null } | null>(null);
+
   // API mutation for generating titles
   const generateTitleMutation = useMutation({
     mutationFn: async () => {
@@ -1939,10 +1943,17 @@ function AIGeneratorPanel({
       }
 
       const data = await response.json();
-      return { description: data.description, provider: data.provider, sizeChartNotice: data.sizeChartNotice as string | undefined };
+      return {
+        description: data.description,
+        provider: data.provider,
+        sizeChartNotice: data.sizeChartNotice as string | undefined,
+        descriptionProblems: (data.descriptionProblems || []) as string[],
+        notice: data.notice as string | undefined,
+      };
     },
     onSuccess: (result) => {
-      const { description, provider, sizeChartNotice } = result;
+      const { description, provider, sizeChartNotice, descriptionProblems, notice } = result;
+      setDescriptionCheck({ problems: descriptionProblems, notice: notice ?? null });
       // Strip ALL markdown code fences that AI may include (```html, ```, etc.)
       const cleanDesc = description
         ?.replace(/^\s*```\w*\s*\n?/i, '')
@@ -2463,6 +2474,25 @@ function AIGeneratorPanel({
               </Button>
             </div>
           </div>
+
+          {generatedDescription && descriptionCheck && (
+            <div data-testid="description-check" className="space-y-1">
+              {descriptionCheck.notice && (
+                <div role="alert" className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-300 p-2 rounded-md">
+                  {descriptionCheck.notice}
+                </div>
+              )}
+              {descriptionCheck.problems.length > 0 ? (
+                <ul className="text-xs text-red-600 dark:text-red-400 list-disc list-inside">
+                  {descriptionCheck.problems.map((code) => (
+                    <li key={code}>{describeDescriptionProblem(code)}</li>
+                  ))}
+                </ul>
+              ) : (
+                !descriptionCheck.notice && <p className="text-xs text-green-600 dark:text-green-400">✓ Passes the description rules</p>
+              )}
+            </div>
+          )}
 
           {generatedDescription && (
             <Tabs defaultValue="preview" className="w-full">

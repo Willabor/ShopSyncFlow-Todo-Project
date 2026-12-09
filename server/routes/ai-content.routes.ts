@@ -10,6 +10,8 @@ import { geminiModel } from "../services/ai/gemini-model.js";
 import { callBackupText, callBackupVision, isGeminiQuotaError, verifyBackup } from "../utils/ai-backup.js";
 import { descriptionMayHaveChart, SIZE_CHART_NOTICE } from "../services/size-chart-rules.js";
 import { generateCheckedTitles } from "../services/title-check.js";
+import { generateCheckedDescription } from "../services/description-check.js";
+import { applyFlatNote, chartSaysFlat } from "../../shared/description-rules";
 
 /** Shopify GraphQL for the size_chart_rule read; null if Shopify is not configured (= rules unreadable). */
 async function sizeChartRulesGql() {
@@ -54,34 +56,8 @@ async function generateTitlesWithBackup(params: any): Promise<string[]> {
  * Generate product description with the OpenAI backup
  */
 async function generateDescriptionWithBackup(params: any): Promise<string> {
-  const prompt = `You are an expert e-commerce copywriter. Write a compelling product description in HTML format.
-
-Product: ${params.productName || params.title || 'Unknown Product'}
-Brand: ${params.brand || params.vendorName || 'Not specified'}
-Category: ${params.category || params.googleCategory?.name || 'Not specified'}
-Color: ${params.color || 'Not specified'}
-Key Features: ${params.enrichedData?.features?.join(', ') || params.keyFeatures?.join(', ') || 'Not specified'}
-Brand Description: ${params.enrichedData?.brandDescription || params.brandData?.description || 'Not available'}
-Tone: ${params.tone || 'professional'}
-Sizes Available: ${params.sizesAvailable || 'Not specified'}
-
-Requirements:
-1. Write 250-300 words in HTML format (use <p>, <h2>, <ul>, <li> tags)
-2. Start with product title "${params.selectedTitle || params.productName || params.title}" in the first 5 words
-3. Use a ${params.tone || 'professional'} tone
-4. Structure with these EXACT sections using <h2> headings:
-   - Opening paragraphs (product description - hook, benefits, quality)
-   - <h2>Product Features</h2> (5 bullet points with <strong>Feature:</strong> Benefit format)
-   - <h2>Size &amp; Fit</h2> (fit style, sizing guide, available sizes)
-   - <h2>Material</h2> (fabric composition, care instructions, color, style number)
-   - <h2>About the Brand</h2> (2-3 sentences about the brand)
-   - Closing CTA paragraph
-5. End with a clear call-to-action
-6. Do NOT use markdown - only HTML tags
-7. Do NOT include <h1> tags (Shopify generates h1 from product title)
-8. Return ONLY the HTML. No markdown code fences.
-
-Write the description now:`;
+  // Same prompt and rules as Gemini; the backup gets no photo.
+  const prompt = geminiService.buildDescriptionPrompt({ ...params, imageUrl: undefined });
 
   let description = await callBackup(prompt, 2000);
   // Remove ALL markdown code fences (```html, ```HTML, ```, etc.) — aggressive strip
@@ -373,6 +349,16 @@ export function registerAiContentRoutes(
                 if (!hasTable) {
                   console.log(`⚠️  No matching table found. Available: [${availableKeys.join(', ')}]`);
                 }
+
+                // Flat measurements: say so on the table (caption + "(flat)" on waist/hip),
+                // because "Waist 11.75" reads as the full waist. Full (x2) values only
+                // with SIZE_CHART_SHOW_FULL=1 - OFF until Willabor decides.
+                if (hasTable && chartSaysFlat(sizeChart.fitGuidance, chartData.note, sizeData.sizeChartTable)) {
+                  sizeData.sizeChartTable = applyFlatNote(sizeData.sizeChartTable, {
+                    showFull: process.env.SIZE_CHART_SHOW_FULL === '1',
+                  });
+                  console.log('📏 Size chart is measured flat: caption and (flat) labels added');
+                }
               }
 
               // Only include URL if we DON'T have a table (fallback)
@@ -431,8 +417,9 @@ export function registerAiContentRoutes(
         hasImageUrl: !!params.imageUrl
       });
 
-      const descriptions = await geminiService.generateProductDescriptions(params);
-      res.json({ description: descriptions[0], provider: 'gemini', sizeChartNotice });
+      // Every description is checked in code (only-our-data rule) and retried once.
+      const result = await generateCheckedDescription(params, async (p) => (await geminiService.generateProductDescriptions(p))[0]);
+      res.json({ ...result, provider: 'gemini', sizeChartNotice });
     } catch (error: any) {
       console.error('Error generating description:', error.message);
 
@@ -441,8 +428,8 @@ export function registerAiContentRoutes(
           const reason = error.message?.includes('429') || error.message?.includes('quota') ? 'Gemini quota exceeded' : 'Gemini unavailable';
           console.log(`🔄 ${reason}, attempting the OpenAI backup for description...`);
           verifyBackup(reason);
-          const description = await generateDescriptionWithBackup({ ...req.body, brandData, sizeData });
-          return res.json({ description, provider: 'openai', fallback: true, sizeChartNotice });
+          const result = await generateCheckedDescription({ ...req.body, brandData, sizeData }, generateDescriptionWithBackup);
+          return res.json({ ...result, provider: 'openai', fallback: true, sizeChartNotice });
         } catch (fallbackErr: any) {
           console.error('OpenAI backup description failed:', fallbackErr.message);
           return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and the OpenAI backup failed' });
