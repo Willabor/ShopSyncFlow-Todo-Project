@@ -62,3 +62,58 @@ export function imageIdsByUrl(
   });
   return { ids, unmatched };
 }
+
+/* ------------------------------------------------------------------------- *
+ * Images on Shopify that are not in our list (ChatDev rule, Speedy decision,
+ * 2026-12-09, #27630-#27638). metadata.shopifyImageIds = the Shopify image ids
+ * that were IN OUR LIST when we last synced or wrote images. On update, a live
+ * image not in our list is:
+ *   - in that set      -> we removed it on purpose -> dropped;
+ *   - not in that set  -> added on Shopify by hand  -> kept by id + warning;
+ *   - no set stored     -> unknown -> NO images field at all + warning (B).
+ * ------------------------------------------------------------------------- */
+
+export const IMAGES_NOT_UPDATED_NO_SYNC =
+  "Images were NOT updated: this product has no Sync record yet. Click \"Sync from Shopify\" on this page, then Update again. Everything else was updated.";
+export const imagesKeptWarning = (n: number) =>
+  `${n} image(s) added on Shopify were kept (they are not in this product's list). Click "Sync from Shopify" to bring them in.`;
+
+/** "gid://shopify/ProductImage/123" or 123 -> 123; anything else -> null. */
+export function numericImageId(id: unknown): number | null {
+  const n = typeof id === "number" ? id : Number(String(id ?? "").split("/").pop());
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+/** metadata.shopifyImageIds; null when never stored. */
+export function readShopifyImageIds(metadata: unknown): number[] | null {
+  const raw = metadata && typeof metadata === "object" ? (metadata as Record<string, unknown>).shopifyImageIds : undefined;
+  if (!Array.isArray(raw)) return null;
+  return raw.map(numericImageId).filter((n): n is number => n !== null);
+}
+
+/** Ids of the live images whose URL is in our list (what the backfill and Sync store). */
+export function idsInOurList(ourUrls: string[], live: LiveImage[]): number[] {
+  const ours = new Set(ourUrls.map(imageKey));
+  return live.filter((img) => ours.has(imageKey(img.src))).map((img) => img.id);
+}
+
+export type UpdateImagePlan =
+  | { send: false; reason: "no-sync-record" }
+  | { send: true; images: ImageInput[]; keptIds: Map<string, number>; mapEntries: ImageEntry[]; keptOnShopify: number; droppedByUs: number };
+
+export function planUpdateImages(entries: ImageEntry[], live: LiveImage[], storedIds: number[] | null): UpdateImagePlan {
+  const { images, keptIds } = imagesForUpdate(entries, live);
+  const usedIds = new Set(keptIds.values());
+  const extras = live.filter((img) => !usedIds.has(img.id));
+  if (extras.length > 0 && storedIds === null) return { send: false, reason: "no-sync-record" };
+  const stored = new Set(storedIds ?? []);
+  const keep = extras.filter((img) => !stored.has(img.id));
+  const mapEntries: ImageEntry[] = [...entries];
+  const keptMap = new Map(keptIds);
+  for (const img of keep) {
+    images.push({ id: img.id });
+    mapEntries.push({ url: img.src, input: { id: img.id } });
+    keptMap.set(img.src, img.id);
+  }
+  return { send: true, images, keptIds: keptMap, mapEntries, keptOnShopify: keep.length, droppedByUs: extras.length - keep.length };
+}

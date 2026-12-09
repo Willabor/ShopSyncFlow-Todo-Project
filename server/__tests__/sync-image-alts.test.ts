@@ -35,8 +35,10 @@ describe("shopify-import.service.ts uses it (source check)", () => {
   const src = readFileSync("server/services/shopify-import.service.ts", "utf8").replace(/\r\n/g, "\n");
   it("update path: alt change is detected, written into metadata.imageAlts, and triggers the update", () => {
     expect(src).toContain("const newImageAlts = imageAltsAfterSync(existingProduct.metadata");
-    expect(src).toContain("|| bulletPointsChanged || imageAltsChanged) {");
-    expect(src).toContain("updateData.metadata = Object.keys(newImageAlts).length > 0 ? { ...rest, imageAlts: newImageAlts } : rest;");
+    expect(src).toContain("|| bulletPointsChanged || imageAltsChanged || imageIdsChanged) {");
+    // other metadata keys kept; the alt map replaced (images-by-id branch also writes shopifyImageIds here)
+    expect(src).toContain("const { imageAlts: _old, ...rest } = savedMeta;");
+    expect(src).toContain("...(Object.keys(newImageAlts).length > 0 ? { imageAlts: newImageAlts } : {}),");
   });
   it("create path: the first import stores the alts too", () => {
     expect(src).toContain("const alts = imageAltsAfterSync(null, shopifyProduct.images.edges.map((e) => e.node));");

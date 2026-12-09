@@ -18,6 +18,15 @@
 import type { Product } from "@shared/schema";
 import { syncDebugService } from "./sync-debug.service";
 import { imageAltsAfterSync, readImageAlts, sameImageAlts } from "../../shared/image-alts";
+import { numericImageId, readShopifyImageIds } from "./publish-images";
+
+/** Shopify image ids of a synced product (after a Sync our list = Shopify's list); warns past 250. */
+function syncedImageIds(shopifyProduct: { id?: string; images: { edges: Array<{ node: { id?: string } }>; pageInfo?: { hasNextPage: boolean } } }): number[] {
+  if (shopifyProduct.images.pageInfo?.hasNextPage) {
+    console.warn(`[Sync] ${shopifyProduct.id ?? "product"} has more than 250 images; only the first 250 are in the app`);
+  }
+  return shopifyProduct.images.edges.map((e) => numericImageId(e.node.id)).filter((n): n is number => n !== null);
+}
 
 /**
  * Normalize Shopify weight unit to our short format
@@ -99,10 +108,12 @@ interface ShopifyProduct {
   images: {
     edges: Array<{
       node: {
+        id?: string;
         url: string;
         altText: string;
       };
     }>;
+    pageInfo?: { hasNextPage: boolean };
   };
   metafields: {
     edges: Array<{
@@ -718,13 +729,15 @@ export class ShopifyImportService {
                     }
                   }
                 }
-                images(first: 10) {
+                images(first: 250) {
                   edges {
                     node {
+                      id
                       url
                       altText
                     }
                   }
+                  pageInfo { hasNextPage }
                 }
                 metafields(first: 50) {
                   edges {
@@ -1130,6 +1143,9 @@ export class ShopifyImportService {
         const shopifyCategoryChanged = oldShopifyCategoryId !== newShopifyCategoryId || oldShopifyCategoryPath !== newShopifyCategoryPath;
         const bulletPointsChanged = oldBulletPoints !== newBulletPointsStr;
         const imageAltsChanged = !sameImageAlts(readImageAlts(existingProduct.metadata), newImageAlts);
+        // Shopify image ids in our list (images-by-id rule): stored or refreshed on every Sync
+        const newImageIds = syncedImageIds(shopifyProduct);
+        const imageIdsChanged = JSON.stringify(readShopifyImageIds(existingProduct.metadata)) !== JSON.stringify(newImageIds);
 
         // Log product-level changes to changeLog for sync history UI
         if (statusChanged) {
@@ -1248,7 +1264,7 @@ export class ShopifyImportService {
           });
         }
 
-        if (statusChanged || handleChanged || styleNumberChanged || titleChanged || vendorChanged || imagesChanged || descriptionChanged || tagsChanged || productTypeChanged || shopifyCategoryChanged || bulletPointsChanged || imageAltsChanged) {
+        if (statusChanged || handleChanged || styleNumberChanged || titleChanged || vendorChanged || imagesChanged || descriptionChanged || tagsChanged || productTypeChanged || shopifyCategoryChanged || bulletPointsChanged || imageAltsChanged || imageIdsChanged) {
           if (statusChanged) {
             // Status changed! Log it to history
             await db.insert(productStatusHistory).values({
@@ -1283,11 +1299,15 @@ export class ShopifyImportService {
             updateData.shopifyCategoryPath = newShopifyCategoryPath || null; // ✅ Sync Shopify category path
           }
           if (bulletPointsChanged) updateData.bulletPoints = newBulletPoints; // ✅ Sync bullet points on update
-          if (imageAltsChanged) {
-            // metadata is one jsonb: keep every other key, replace only the alt map
+          if (imageAltsChanged || imageIdsChanged) {
+            // metadata is one jsonb: keep every other key, replace only the alt map and the image ids
             const savedMeta = existingProduct.metadata && typeof existingProduct.metadata === "object" ? (existingProduct.metadata as Record<string, unknown>) : {};
             const { imageAlts: _old, ...rest } = savedMeta;
-            updateData.metadata = Object.keys(newImageAlts).length > 0 ? { ...rest, imageAlts: newImageAlts } : rest;
+            updateData.metadata = {
+              ...rest,
+              ...(Object.keys(newImageAlts).length > 0 ? { imageAlts: newImageAlts } : {}),
+              shopifyImageIds: newImageIds,
+            };
           }
           // ✅ Always update Shopify's updatedAt timestamp on sync
           if (shopifyProduct.updatedAt) {
@@ -1307,6 +1327,7 @@ export class ShopifyImportService {
           if (vendorChanged) changes.push(`vendor: ${oldVendor} → ${newVendor}`);
           if (imagesChanged) changes.push(`images: ${(existingProduct.images || []).length} → ${newImages.length} images`);
           if (imageAltsChanged) changes.push(`image alt text: ${Object.keys(newImageAlts).length} image(s) with alt`);
+          if (imageIdsChanged) changes.push(`Shopify image ids stored: ${newImageIds.length}`);
           if (descriptionChanged) changes.push(`description updated`);
           if (tagsChanged) changes.push(`tags updated: ${oldTags.split(',').length} → ${newTags.split(',').length} tags`);
           if (productTypeChanged) changes.push(`productType: ${oldProductType || 'null'} → ${newProductType}`);
@@ -1397,6 +1418,7 @@ export class ShopifyImportService {
             const alts = imageAltsAfterSync(null, shopifyProduct.images.edges.map((e) => e.node));
             return Object.keys(alts).length > 0 ? { imageAlts: alts } : {};
           })(),
+          shopifyImageIds: syncedImageIds(shopifyProduct),
           shopifyHandle: shopifyProduct.handle,
           shopifyCreatedAt: shopifyProduct.createdAt,
           shopifyUpdatedAt: shopifyProduct.updatedAt,
@@ -1661,13 +1683,15 @@ export class ShopifyImportService {
                 }
               }
             }
-            images(first: 10) {
+            images(first: 250) {
               edges {
                 node {
+                  id
                   url
                   altText
                 }
               }
+              pageInfo { hasNextPage }
             }
             metafields(first: 50) {
               edges {

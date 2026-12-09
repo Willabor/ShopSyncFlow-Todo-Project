@@ -25,7 +25,7 @@ import { descriptionMayHaveChart, hasSizeChartBlock, stripSizeChartBlock, SIZE_C
 import { buildSeoInput, buildVariantWeight, decideSeoWrite, mergeLiveTags, type ShopifyStatusChange } from "./shopify-publish-mapping";
 import { gateSeoWrite } from "@shared/seo-gate";
 import { readImageAlts, altForImage } from "@shared/image-alts";
-import { imagesForUpdate, imageIdsByUrl, type ImageEntry, type LiveImage } from "./publish-images";
+import { imageIdsByUrl, planUpdateImages, readShopifyImageIds, idsInOurList, IMAGES_NOT_UPDATED_NO_SYNC, imagesKeptWarning, type ImageEntry, type LiveImage } from "./publish-images";
 
 interface ShopifyProductInput {
   title: string;
@@ -507,6 +507,9 @@ export class ShopifyPublishService {
       }
 
       // Assign variant images (non-blocking); matched by URL, never shifted by a failed image
+      if (createImages.length > 0 && response.product.images?.length) {
+        await this.storeShopifyImageIds(product, this.ourImageIds(createImages, createImages, new Map(), response.product.images));
+      }
       const createImageWarning = response.product.images?.length && response.product.variants?.length
         ? await this.assignVariantImages(numericId, variants, response.product.variants, response.product.images, createImages, new Map())
         : null;
@@ -582,11 +585,19 @@ export class ShopifyPublishService {
       if (liveTags === null) {
         warnings.push("Tags not updated on Shopify: could not read the current tags. Shopify's tags were kept.");
       }
+      // Images: existing ones by id; a live image not in our list is dropped only if we
+      // removed it (in metadata.shopifyImageIds), kept if it was added on Shopify;
+      // with no stored set, no images field at all (B).
       const updateEntries = this.buildImageEntries(product);
       const liveImages = updateEntries.length > 0 ? await this.readLiveImages(numericId) : [];
-      const updateImages = liveImages === null ? null : imagesForUpdate(updateEntries, liveImages);
+      const imagePlan = liveImages === null ? null : planUpdateImages(updateEntries, liveImages, readShopifyImageIds(product.metadata));
+      const updateImages = imagePlan && imagePlan.send ? imagePlan : null;
       if (liveImages === null) {
         warnings.push("Images not updated on Shopify: could not read the current images. Shopify's images were kept.");
+      } else if (imagePlan && !imagePlan.send) {
+        warnings.push(IMAGES_NOT_UPDATED_NO_SYNC);
+      } else if (updateImages && updateImages.keptOnShopify > 0) {
+        warnings.push(imagesKeptWarning(updateImages.keptOnShopify));
       }
 
       const shopifyProduct: ShopifyProductInput = {
@@ -634,8 +645,15 @@ export class ShopifyPublishService {
       if (response.product.images?.length && response.product.variants?.length) {
         const imageWarning = await this.assignVariantImages(
           parseInt(numericId), variants, response.product.variants, response.product.images,
-          updateImages ? updateEntries : [], updateImages?.keptIds ?? new Map());
+          updateImages ? updateImages.mapEntries : [], updateImages?.keptIds ?? new Map());
         if (imageWarning) warnings.push(imageWarning);
+      }
+
+      // Remember which Shopify images are in our list - ONLY when we sent images
+      // (after a no-images update the response is Shopify's full list, incl. hand-added ones)
+      // Hand-added images kept on Shopify are NOT stored: they stay "not ours".
+      if (updateImages && response.product.images) {
+        await this.storeShopifyImageIds(product, this.ourImageIds(updateEntries, updateImages.mapEntries, updateImages.keptIds, response.product.images));
       }
 
       // Activate all tenant locations and set per-location inventory (non-blocking)
@@ -1026,6 +1044,23 @@ export class ShopifyPublishService {
     }
 
     return images;
+  }
+
+  /** Shopify ids of OUR images (the product's list) in a PUT/POST response. */
+  private ourImageIds(ours: ImageEntry[], sent: ImageEntry[], keptIds: Map<string, number>, responseImages: LiveImage[]): number[] {
+    const { ids } = imageIdsByUrl(sent, keptIds, responseImages);
+    return ours.map((e) => ids.get(e.url)).filter((n): n is number => n !== undefined);
+  }
+
+  /** metadata.shopifyImageIds = ids of our images on Shopify; other metadata keys kept. Failure = log only. */
+  private async storeShopifyImageIds(product: Product, ids: number[]): Promise<void> {
+    if (!product.tenantId) return;
+    try {
+      const meta = product.metadata && typeof product.metadata === "object" ? (product.metadata as Record<string, unknown>) : {};
+      await storage.updateProduct(product.tenantId, product.id, { metadata: { ...meta, shopifyImageIds: ids } } as any);
+    } catch (err) {
+      console.warn(`[Images] could not store shopifyImageIds for ${product.id}:`, err instanceof Error ? err.message : err);
+    }
   }
 
   /** Shopify's current images for a product (id + src); null when they cannot be read. */

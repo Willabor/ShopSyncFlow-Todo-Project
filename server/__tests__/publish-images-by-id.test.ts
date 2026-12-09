@@ -4,7 +4,8 @@
  * fetch, storage and db are mocked.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { imageKey, imagesForUpdate, imageIdsByUrl } from '../services/publish-images';
+import { imageKey, imagesForUpdate, imageIdsByUrl, planUpdateImages, idsInOurList, readShopifyImageIds, IMAGES_NOT_UPDATED_NO_SYNC } from '../services/publish-images';
+import { readFileSync } from 'node:fs';
 
 const storageMock = vi.hoisted(() => ({
   getProductVariants: vi.fn(), getProductOptions: vi.fn(), updateProduct: vi.fn(), updateProductVariant: vi.fn(),
@@ -50,6 +51,36 @@ describe('pure helpers', () => {
     const { ids, unmatched } = imageIdsByUrl(sent, new Map(), [{ id: 2, src: 'z2', position: 2 }, { id: 1, src: 'z1', position: 1 }]);
     expect([ids.get('https://x.test/a.jpg'), ids.get('https://x.test/b.jpg')]).toEqual([1, 2]);
     expect(unmatched).toEqual([]);
+  });
+});
+
+describe('stored-id rule (ChatDev/Speedy #27630-#27641)', () => {
+  const ours = [{ url: img1, input: { src: img1, alt: 'a' } }];
+  const live = [{ id: 1, src: img1, position: 1 }, { id: 2, src: `${CDN}hand-added.jpg`, position: 2 }];
+  it('a live image not in our list and NOT in the stored set (added on Shopify) is kept by id', () => {
+    const plan = planUpdateImages(ours, live, [1]);
+    expect(plan.send && plan.images).toEqual([{ id: 1, alt: 'a' }, { id: 2 }]);
+    expect(plan.send && plan.keptOnShopify).toBe(1);
+  });
+  it('a live image in the stored set but not in our list (we removed / Replace) is dropped', () => {
+    const plan = planUpdateImages(ours, live, [1, 2]);
+    expect(plan.send && plan.images).toEqual([{ id: 1, alt: 'a' }]);
+    expect(plan.send && plan.droppedByUs).toBe(1);
+  });
+  it('Content Studio Replace: all old images were ours -> all dropped, new ones by src, nothing appended', () => {
+    const plan = planUpdateImages([{ url: 'https://brand.test/new.jpg', input: { src: 'https://brand.test/new.jpg' } }], live, [1, 2]);
+    expect(plan.send && plan.images).toEqual([{ src: 'https://brand.test/new.jpg' }]);
+  });
+  it('no stored set + an image we cannot place -> send nothing (B)', () => {
+    expect(planUpdateImages(ours, live, null)).toEqual({ send: false, reason: 'no-sync-record' });
+  });
+  it('no stored set but every live image is in our list -> nothing to lose, send', () => {
+    expect(planUpdateImages(ours, [live[0]], null).send).toBe(true);
+  });
+  it('backfill/Sync set = only live ids whose URL is in our list (hand-added stays out)', () => {
+    expect(idsInOurList([img1], live)).toEqual([1]);
+    expect(readShopifyImageIds({ shopifyImageIds: ['gid://shopify/ProductImage/5', 6] })).toEqual([5, 6]);
+    expect(readShopifyImageIds({})).toBeNull();
   });
 });
 
@@ -100,6 +131,7 @@ describe('updateProduct (service)', () => {
 
   beforeEach(async () => {
     vi.resetModules();
+    Object.values(storageMock).forEach((m) => m.mockReset());
     storageMock.getProductVariants.mockResolvedValue(variants);
     storageMock.getProductOptions.mockResolvedValue(options);
     storageMock.updateProduct.mockResolvedValue({});
@@ -131,6 +163,26 @@ describe('updateProduct (service)', () => {
     expect(readAt).toBeLessThan(calls.indexOf(put()));
   });
 
+  const storedIdWrites = () => storageMock.updateProduct.mock.calls.filter((c: any[]) => c[2]?.metadata && 'shopifyImageIds' in c[2].metadata).map((c: any[]) => c[2].metadata.shopifyImageIds);
+
+  it('hand-added picture on Shopify (not in the stored set) is kept + warning; the stored set does NOT gain it', async () => {
+    liveImages = [{ id: 11, src: img1, position: 1 }, { id: 12, src: img2, position: 2 }, { id: 99, src: `${CDN}hand.jpg`, position: 3 }];
+    installFetch();
+    const result = await service.updateProduct({ ...product, tenantId: 't1', metadata: { shopifyImageIds: [11, 12] } });
+    expect(put().body.product.images.map((i: any) => i.id)).toEqual([11, 12, 99]);
+    expect(result.warnings.join(' ')).toMatch(/1 image\(s\) added on Shopify were kept/);
+    expect(storedIdWrites()).toEqual([[11, 12]]);
+  });
+
+  it('no stored set + an extra live image -> NO images field, the UI warning, and no set stored', async () => {
+    liveImages = [{ id: 11, src: img1, position: 1 }, { id: 99, src: `${CDN}hand.jpg`, position: 2 }];
+    installFetch();
+    const result = await service.updateProduct({ ...product, tenantId: 't1', images: [img1] });
+    expect(put().body.product).not.toHaveProperty('images');
+    expect(result.warnings).toContain(IMAGES_NOT_UPDATED_NO_SYNC);
+    expect(storedIdWrites()).toEqual([]);
+  });
+
   it('live images cannot be read -> no images field (Shopify keeps its own) + a warning', async () => {
     liveImages = null;
     installFetch();
@@ -138,5 +190,28 @@ describe('updateProduct (service)', () => {
     const result = await service.updateProduct(product);
     expect(put().body.product).not.toHaveProperty('images');
     expect(result.warnings.join(' ')).toMatch(/Images not updated on Shopify/);
+  });
+});
+
+describe('Sync + backfill (source checks)', () => {
+  const sync = readFileSync('server/services/shopify-import.service.ts', 'utf8').replace(/\r\n/g, '\n');
+  it('Sync reads up to 250 images with ids and warns past 250', () => {
+    expect(sync).not.toContain('images(first: 10)');
+    expect(sync.match(/images\(first: 250\) \{\n\s*edges \{\n\s*node \{\n\s*id\n/g)?.length).toBe(2);
+    expect(sync.match(/pageInfo \{ hasNextPage \}/g)?.length).toBe(2);
+  });
+  it('Sync stores shopifyImageIds and counts a missing/different set as a change', () => {
+    expect(sync).toContain('|| imageAltsChanged || imageIdsChanged) {');
+    expect(sync).toContain('shopifyImageIds: newImageIds,');
+    expect(sync).toContain('shopifyImageIds: syncedImageIds(shopifyProduct),');
+  });
+  const bf = readFileSync('server/scripts/backfill-shopify-image-ids.ts', 'utf8');
+  it('backfill: dry run by default, one key only, never overwrites an existing set', () => {
+    expect(bf).toContain('const apply = args.includes("--apply");');
+    expect(bf).toContain("set metadata = jsonb_set(coalesce(metadata, '{}'::jsonb), '{shopifyImageIds}'");
+    expect(bf).toContain("and not (coalesce(metadata, '{}'::jsonb) ? 'shopifyImageIds')");
+    expect(bf).toContain('if (readShopifyImageIds(r.metadata) !== null) { c.alreadyHasSet++; continue; }');
+    expect(bf).toContain('const ids = idsInOurList(ours, images);');
+    expect(bf).not.toMatch(/method:\s*"(PUT|POST|DELETE)"/);
   });
 });
