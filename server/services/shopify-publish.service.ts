@@ -25,6 +25,7 @@ import { descriptionMayHaveChart, hasSizeChartBlock, stripSizeChartBlock, SIZE_C
 import { buildSeoInput, buildVariantWeight, decideSeoWrite, mergeLiveTags, type ShopifyStatusChange } from "./shopify-publish-mapping";
 import { gateSeoWrite } from "@shared/seo-gate";
 import { readImageAlts, altForImage } from "@shared/image-alts";
+import { imagesForUpdate, imageIdsByUrl, type ImageEntry, type LiveImage } from "./publish-images";
 
 interface ShopifyProductInput {
   title: string;
@@ -52,6 +53,7 @@ interface ShopifyProductInput {
     option3?: string;
   }>;
   images?: Array<{
+    id?: number;
     src?: string;
     attachment?: string;
     alt?: string;
@@ -463,6 +465,7 @@ export class ShopifyPublishService {
 
       // Handle is sent on CREATE only (#7). Updates never send it: renaming a live
       // product's URL on every re-publish would break links and search results.
+      const createImages = this.buildImageEntries(product);
       const shopifyProduct: ShopifyProductInput = {
         title: product.title,
         handle: product.handle || undefined,
@@ -473,7 +476,7 @@ export class ShopifyPublishService {
         status: publishAsActive ? "active" : "draft",
         options: this.buildOptionsFromDatabase(options),
         variants: this.buildVariantsFromDatabase(variants, options),
-        images: this.buildImages(product),
+        images: createImages.length > 0 ? createImages.map((e) => e.input) : undefined,
         metafields: this.buildMetafields(product),
       };
 
@@ -503,10 +506,10 @@ export class ShopifyPublishService {
         await this.saveShopifyVariantIds(variants, response.product.variants);
       }
 
-      // Assign variant images (non-blocking)
-      if (response.product.images?.length && response.product.variants?.length) {
-        await this.assignVariantImages(numericId, variants, response.product.variants, response.product.images, product);
-      }
+      // Assign variant images (non-blocking); matched by URL, never shifted by a failed image
+      const createImageWarning = response.product.images?.length && response.product.variants?.length
+        ? await this.assignVariantImages(numericId, variants, response.product.variants, response.product.images, createImages, new Map())
+        : null;
 
       // Activate all tenant locations and set per-location inventory (non-blocking)
       if (product.tenantId && response.product.variants?.length) {
@@ -515,6 +518,7 @@ export class ShopifyPublishService {
 
       // SEO title/description via the GraphQL seo input (non-blocking, reported as warning)
       const warnings: string[] = [];
+      if (createImageWarning) warnings.push(createImageWarning);
 
       // Sync Shopify taxonomy category if set (non-blocking; a failure is a warning - F5)
       if (product.shopifyCategoryId && product.tenantId) {
@@ -578,6 +582,12 @@ export class ShopifyPublishService {
       if (liveTags === null) {
         warnings.push("Tags not updated on Shopify: could not read the current tags. Shopify's tags were kept.");
       }
+      const updateEntries = this.buildImageEntries(product);
+      const liveImages = updateEntries.length > 0 ? await this.readLiveImages(numericId) : [];
+      const updateImages = liveImages === null ? null : imagesForUpdate(updateEntries, liveImages);
+      if (liveImages === null) {
+        warnings.push("Images not updated on Shopify: could not read the current images. Shopify's images were kept.");
+      }
 
       const shopifyProduct: ShopifyProductInput = {
         title: product.title,
@@ -589,7 +599,9 @@ export class ShopifyPublishService {
         ...(statusChange ? { status: statusChange } : {}),
         options: this.buildOptionsFromDatabase(options),
         variants: this.buildVariantsFromDatabase(variants, options),
-        images: this.buildImages(product),
+        // Images Shopify already has go by id (kept: id, Files, variant links); new ones by src.
+        // Live images unreadable -> no images field: Shopify keeps its own (like tags).
+        ...(updateImages ? { images: updateImages.images.length > 0 ? updateImages.images : undefined } : {}),
         metafields: this.buildMetafields(product),
       };
 
@@ -618,9 +630,12 @@ export class ShopifyPublishService {
         await this.saveShopifyVariantIds(variants, response.product.variants);
       }
 
-      // Assign variant images (re-apply after update since Shopify may reset them)
+      // Variant images, matched by URL (kept images keep their links; this re-checks them)
       if (response.product.images?.length && response.product.variants?.length) {
-        await this.assignVariantImages(parseInt(numericId), variants, response.product.variants, response.product.images, product);
+        const imageWarning = await this.assignVariantImages(
+          parseInt(numericId), variants, response.product.variants, response.product.images,
+          updateImages ? updateEntries : [], updateImages?.keptIds ?? new Map());
+        if (imageWarning) warnings.push(imageWarning);
       }
 
       // Activate all tenant locations and set per-location inventory (non-blocking)
@@ -974,12 +989,13 @@ export class ShopifyPublishService {
    * - External URLs (http/https): sent as src (Shopify fetches them)
    * - Local uploads (/uploads/...): read from disk and sent as base64 attachment
    */
-  private buildImages(product: Product): ShopifyProductInput["images"] {
+  /** Product images to send, each with the URL it came from (local uploads that are missing are skipped). */
+  private buildImageEntries(product: Product): ImageEntry[] {
     if (!product.images || product.images.length === 0) {
-      return undefined;
+      return [];
     }
 
-    const images: ShopifyProductInput["images"] = [];
+    const images: ImageEntry[] = [];
     // Per-image alt text from metadata.imageAlts; product title only as fallback (#7)
     const alts = readImageAlts(product.metadata);
 
@@ -988,7 +1004,7 @@ export class ShopifyPublishService {
       if (url.startsWith("http://") || url.startsWith("https://")) {
         // External URL - ensure HTTPS for Shopify compatibility
         const secureUrl = url.replace(/^http:\/\//, "https://");
-        images.push({ src: secureUrl, alt });
+        images.push({ url, input: { src: secureUrl, alt } });
       } else if (url.startsWith("/uploads/")) {
         // Local upload - read file from disk and send as base64
         try {
@@ -996,7 +1012,7 @@ export class ShopifyPublishService {
           if (fs.existsSync(filePath)) {
             const fileData = fs.readFileSync(filePath);
             const base64 = fileData.toString("base64");
-            images.push({ attachment: base64, alt });
+            images.push({ url, input: { attachment: base64, alt } });
           } else {
             console.warn(`[Publish] Local image not found, skipping: ${filePath}`);
           }
@@ -1005,11 +1021,23 @@ export class ShopifyPublishService {
         }
       } else {
         // Unknown format - try as src anyway
-        images.push({ src: url, alt });
+        images.push({ url, input: { src: url, alt } });
       }
     }
 
-    return images.length > 0 ? images : undefined;
+    return images;
+  }
+
+  /** Shopify's current images for a product (id + src); null when they cannot be read. */
+  private async readLiveImages(numericId: string): Promise<LiveImage[] | null> {
+    try {
+      const res = await this.makeShopifyRequest<{ product?: { images?: LiveImage[] } }>(
+        "GET", `/admin/api/{api_version}/products/${numericId}.json?fields=images`);
+      return Array.isArray(res?.product?.images) ? res.product!.images!.map((i) => ({ id: i.id, src: i.src, position: i.position })) : null;
+    } catch (error) {
+      console.warn(`[Images] could not read live images for ${numericId}:`, error instanceof Error ? error.message : error);
+      return null;
+    }
   }
 
   /**
@@ -1021,16 +1049,15 @@ export class ShopifyPublishService {
     localVariants: ProductVariant[],
     shopifyVariants: NonNullable<ShopifyProductResponse["product"]["variants"]>,
     shopifyImages: NonNullable<ShopifyProductResponse["product"]["images"]>,
-    product: Product
-  ): Promise<void> {
+    sentImages: ImageEntry[],
+    keptIds: Map<string, number>
+  ): Promise<string | null> {
+    let unmatchedLinks = 0;
     try {
-      // Build a map of local image URL -> Shopify image ID
-      // Product images were uploaded in the same order as product.images
-      const imageUrlToShopifyId = new Map<string, number>();
-      if (product.images) {
-        for (let i = 0; i < product.images.length && i < shopifyImages.length; i++) {
-          imageUrlToShopifyId.set(product.images[i], shopifyImages[i].id);
-        }
+      // Our image URL -> Shopify image id: by id / URL; by position only when nothing was dropped
+      const { ids: imageUrlToShopifyId, unmatched } = imageIdsByUrl(sentImages, keptIds, shopifyImages);
+      if (unmatched.length > 0) {
+        console.warn(`[Publish] ${unmatched.length} image(s) could not be matched to a Shopify image; their variant links were not changed`);
       }
 
       // Match local variants to Shopify variants by SKU
@@ -1038,7 +1065,10 @@ export class ShopifyPublishService {
         if (!localVariant.imageUrl) continue;
 
         const shopifyImageId = imageUrlToShopifyId.get(localVariant.imageUrl);
-        if (!shopifyImageId) continue;
+        if (!shopifyImageId) {
+          if (unmatched.includes(localVariant.imageUrl)) unmatchedLinks++;
+          continue;
+        }
 
         // Find matching Shopify variant by SKU
         const shopifyVariant = shopifyVariants.find(sv => sv.sku === localVariant.sku);
@@ -1059,6 +1089,9 @@ export class ShopifyPublishService {
     } catch (err) {
       console.warn(`[Publish] Variant image assignment failed:`, err);
     }
+    return unmatchedLinks > 0
+      ? `Variant images: ${unmatchedLinks} variant(s) not linked - Shopify did not return every image we sent. Check the variant images on Shopify.`
+      : null;
   }
 
   /**
