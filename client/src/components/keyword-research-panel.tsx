@@ -1,7 +1,7 @@
 /**
  * Keyword Research Panel
  *
- * Displays Google Trends keyword analysis and suggestions for SEO optimization.
+ * Keyword analysis for SEO: Google Ads (Keyword Planner) volumes, Google Trends as fallback.
  * Shows keyword variations, search interest, and trending terms.
  */
 
@@ -22,6 +22,7 @@ interface KeywordComparison {
   competitionIndex?: number; // 0-100 competition index
   isHighest: boolean;
   keywordType?: 'short-tail' | 'long-tail' | 'ultra-long-tail'; // Keyword length classification
+  noData?: boolean; // true = the source gave no number: UNKNOWN, never show it as 0
 }
 
 interface KeywordSuggestion {
@@ -29,12 +30,30 @@ interface KeywordSuggestion {
   variations: KeywordComparison[];
   recommended: string;
   recommendedScore: number;
+  trendsUnavailable?: boolean;
+  warning?: string;
 }
 
 interface FocusKeywordSuggestion {
   focusKeyword: string;
   confidence: 'high' | 'medium' | 'low';
   reasoning: string;
+  warning?: string;
+}
+
+/** Text for a variation's number. A missing number is "no data", never "0%". */
+export function variationValueLabel(v: { monthlySearches?: number | null; relativeInterest: number; noData?: boolean }): string {
+  if (v.noData) return 'No data (unknown, not 0)';
+  if (typeof v.monthlySearches === 'number') return `${v.monthlySearches.toLocaleString()} searches/month`;
+  return `Search Interest: ${v.relativeInterest}%`;
+}
+
+/** Warning(s) to show above the results; empty when the data is complete. */
+export function keywordDataWarnings(
+  suggest?: { warning?: string } | null,
+  compare?: { warning?: string } | null,
+): string[] {
+  return Array.from(new Set([suggest?.warning, compare?.warning].filter((w): w is string => !!w)));
 }
 
 interface KeywordResearchPanelProps {
@@ -164,13 +183,8 @@ export function KeywordResearchPanel({
     setPreviousGoogleCategory(currentCategory);
   }, [googleCategory]);
 
-  // Auto-select the suggested keyword when AI returns a suggestion
-  useEffect(() => {
-    if (suggestMutation.data && suggestMutation.data.focusKeyword) {
-      setSelectedKeyword(suggestMutation.data.focusKeyword);
-      onSelectKeyword?.(suggestMutation.data.focusKeyword);
-    }
-  }, [suggestMutation.data]);
+  // The suggestion is only shown. The Focus Keyword changes only when the user
+  // clicks "Use This" (handleSelectKeyword) - never on its own (walkthrough C8).
 
   const handleAnalyzeVariations = () => {
     // Run both suggestion and comparison for complete analysis
@@ -251,11 +265,22 @@ export function KeywordResearchPanel({
           </TooltipProvider>
         </CardTitle>
         <CardDescription>
-          Google Trends analysis for SEO optimization
+          Search volume from Google Ads (Keyword Planner); Google Trends only as a fallback
         </CardDescription>
       </CardHeader>
 
       <CardContent className="space-y-6">
+        {/* Data-quality warnings: missing data must be visible, never a silent 0 */}
+        {keywordDataWarnings(suggestMutation.data, compareMutation.data).map((w) => (
+          <div
+            key={w}
+            role="alert"
+            className="flex items-start gap-2 p-3 rounded-md border border-amber-400 bg-amber-50 dark:bg-amber-950 text-sm text-amber-900 dark:text-amber-100"
+          >
+            <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+            <span>{w}</span>
+          </div>
+        ))}
         {/* SELECTED FOCUS KEYWORD - PROMINENT DISPLAY AT TOP */}
         {selectedKeyword && (
           <div className="space-y-3 mb-8">
@@ -459,17 +484,13 @@ export function KeywordResearchPanel({
                         isRecommended ? 'bg-blue-600' :
                         variation.isHighest ? 'bg-green-500' : 'bg-primary'
                       }`}
-                      style={{ width: `${variation.relativeInterest}%` }}
+                      style={{ width: `${variation.noData ? 0 : variation.relativeInterest}%` }}
                     />
                   </div>
 
                   <div className="flex items-center justify-between mt-1">
                     <span className="text-xs text-muted-foreground">
-                      {variation.monthlySearches !== undefined ? (
-                        `${variation.monthlySearches.toLocaleString()} searches/month`
-                      ) : (
-                        `Search Interest: ${variation.relativeInterest}%`
-                      )}
+                      {variationValueLabel(variation)}
                     </span>
                     <Button
                       size="sm"
@@ -499,7 +520,8 @@ export function KeywordResearchPanel({
             <div className="p-3 bg-muted rounded-md">
               <p className="text-sm text-muted-foreground">
                 Analyzed {compareMutation.data.variations.length} variations.
-                Top result: <span className="font-semibold text-foreground">{compareMutation.data.recommended}</span> ({compareMutation.data.recommendedScore}% interest)
+                Top result: <span className="font-semibold text-foreground">{compareMutation.data.recommended}</span>
+                {compareMutation.data.trendsUnavailable ? ' (no data)' : ` (${compareMutation.data.recommendedScore}% interest)`}
               </p>
             </div>
           )}
@@ -527,8 +549,8 @@ export function KeywordResearchPanel({
         {/* Info Note */}
         <div className="p-3 bg-muted rounded-md text-xs text-muted-foreground">
           <p>
-            💡 <strong>Tip:</strong> Google Trends data shows relative search interest over the last 90 days.
-            Higher scores indicate more popular search terms. Use the recommended keyword for better SEO performance.
+            💡 <strong>Tip:</strong> With Google Ads connected, numbers are monthly searches from Keyword Planner.
+            Without it, Google Trends shows relative interest (0-100%) when Google answers; "No data" means unknown.
           </p>
         </div>
       </CardContent>

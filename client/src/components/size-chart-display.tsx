@@ -4,7 +4,7 @@
  * Shows size chart data scraped from brand website
  */
 
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { sanitizeHtml } from "@/lib/sanitize";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -51,6 +51,43 @@ function detectProductCategory(productName: string, description: string = ''): s
   return null;
 }
 
+/**
+ * Pick the saved chart to show when the card opens: the active chart for this
+ * category (case-insensitive), newest version first. Pure, so it can be tested.
+ */
+export function pickSavedSizeChart(charts: any[] | null | undefined, category: string | undefined): any | null {
+  if (!Array.isArray(charts) || !category) return null;
+  const want = category.trim().toLowerCase();
+  const matches = charts.filter(
+    (c) => c && c.isActive !== false && typeof c.category === "string" && c.category.trim().toLowerCase() === want,
+  );
+  if (matches.length === 0) return null;
+  return matches.sort((a, b) => (b.version || 1) - (a.version || 1))[0];
+}
+
+/**
+ * Where the shown chart came from. A manual upload must never be labelled as
+ * coming from the brand's website.
+ */
+export function sizeChartSourceLabel(sizeChart: any, vendorName: string): { description: string; badge: string } {
+  if (sizeChart?.sizeChartType === "image") {
+    return { description: "Size charts on individual product pages", badge: "Image-Based" };
+  }
+  if (sizeChart?.uploadMethod === "manual_upload") {
+    const file = sizeChart.originalFileName ? `: ${sizeChart.originalFileName}` : "";
+    const when = sizeChart.createdAt ? ` (${new Date(sizeChart.createdAt).toLocaleDateString()})` : "";
+    return { description: `Uploaded by hand${file}${when}`, badge: "Uploaded" };
+  }
+  return { description: `From ${vendorName} website`, badge: "Saved" };
+}
+
+/** AI confidence of an upload as a whole percent (server sends sizeChart.confidence, 0-1). */
+export function uploadConfidencePercent(sizeChart: any): number {
+  const raw = sizeChart?.confidence ?? sizeChart?.aiAnalysisResult?.confidence ?? 0;
+  const n = typeof raw === "number" ? raw : Number(raw);
+  return Number.isFinite(n) ? Math.round(n * 100) : 0;
+}
+
 export function SizeChartDisplay({ vendorId, vendorName, category, productName, productDescription }: SizeChartDisplayProps) {
   // Auto-detect category from product name if not provided
   const effectiveCategory = category || (productName ? detectProductCategory(productName, productDescription) : null) || undefined;
@@ -75,6 +112,28 @@ export function SizeChartDisplay({ vendorId, vendorName, category, productName, 
   const [alternativeUrl, setAlternativeUrl] = useState("");
   const [isAltUrlScraping, setIsAltUrlScraping] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Show the saved chart (scraped or uploaded) when the card opens, so leaving
+  // Content Studio and coming back does not hide a chart that is still stored.
+  useEffect(() => {
+    if (!vendorId || !effectiveCategory) return;
+    let cancelled = false;
+    fetch(`/api/vendors/${vendorId}/size-charts`, { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((charts) => {
+        if (cancelled) return;
+        const saved = pickSavedSizeChart(charts, effectiveCategory);
+        // Never replace a chart the user just fetched or uploaded in this visit.
+        setSizeChart((current: any) => current ?? saved);
+        if (saved) setFitGuidance((current) => current || saved.fitGuidance || "");
+      })
+      .catch(() => {
+        /* no saved chart shown; the fetch/upload buttons still work */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [vendorId, effectiveCategory]);
 
   const handleFetchSizeChart = async () => {
     if (!effectiveCategory) {
@@ -336,7 +395,7 @@ export function SizeChartDisplay({ vendorId, vendorName, category, productName, 
 
       toast({
         title: "Size Chart Uploaded!",
-        description: `AI analyzed with ${Math.round((data.sizeChart.aiAnalysisResult?.confidence || 0) * 100)}% confidence`,
+        description: `AI analyzed with ${uploadConfidencePercent(data.sizeChart)}% confidence`,
       });
 
       // Close modal and reset
@@ -560,6 +619,7 @@ export function SizeChartDisplay({ vendorId, vendorName, category, productName, 
   // Determine display based on size chart type (only if sizeChart exists)
   const isImageBased = sizeChart?.sizeChartType === 'image';
   const displayCategory = isImageBased ? 'Image-Based (On Product Pages)' : effectiveCategory;
+  const sourceLabel = sizeChartSourceLabel(sizeChart, vendorName);
 
   // Render size chart content
   const sizeChartContent = sizeChart ? (
@@ -572,12 +632,12 @@ export function SizeChartDisplay({ vendorId, vendorName, category, productName, 
               Size Chart: {displayCategory}
             </CardTitle>
             <CardDescription className="text-xs mt-1">
-              {isImageBased ? 'Size charts on individual product pages' : `From ${vendorName} website`}
+              {sourceLabel.description}
             </CardDescription>
           </div>
           <div className="flex items-center gap-2">
             <Badge variant={isImageBased ? "default" : "secondary"} className="text-xs">
-              {isImageBased ? 'Image-Based' : 'Cached'}
+              {sourceLabel.badge}
             </Badge>
             {sizeChart.uploadMethod === 'manual_upload' && (
               <Button

@@ -4326,15 +4326,19 @@ export class DatabaseStorage implements IStorage {
    * Get size chart for specific brand and category
    */
   async getBrandSizeChartByCategory(vendorId: string, category: string): Promise<BrandSizeChart | undefined> {
+    // Only ACTIVE charts: a chart switched off must never reach a description.
     const [chart] = await db
       .select()
       .from(brandSizeCharts)
       .where(
         and(
           eq(brandSizeCharts.vendorId, vendorId),
-          eq(brandSizeCharts.category, category)
+          eq(brandSizeCharts.category, category),
+          eq(brandSizeCharts.isActive, true)
         )
-      );
+      )
+      .orderBy(desc(brandSizeCharts.version))
+      .limit(1);
     return chart;
   }
 
@@ -4382,13 +4386,15 @@ export class DatabaseStorage implements IStorage {
    * Get the most-used size chart version for a specific brand and category
    */
   async getMostUsedSizeChart(vendorId: string, category: string): Promise<BrandSizeChart | undefined> {
+    // Only ACTIVE charts (same reason as getBrandSizeChartByCategory).
     const [chart] = await db
       .select()
       .from(brandSizeCharts)
       .where(
         and(
           eq(brandSizeCharts.vendorId, vendorId),
-          eq(brandSizeCharts.category, category)
+          eq(brandSizeCharts.category, category),
+          eq(brandSizeCharts.isActive, true)
         )
       )
       .orderBy(desc(brandSizeCharts.usageCount))

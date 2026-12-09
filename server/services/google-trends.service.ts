@@ -11,8 +11,10 @@ import * as geminiService from './gemini-content.service';
 
 export interface KeywordComparison {
   keyword: string;
-  relativeInterest: number; // 0-100 score
+  relativeInterest: number; // 0-100 score (0 when noData - read noData first)
   isHighest: boolean;
+  /** true when Google Trends gave no answer for this keyword: interest is UNKNOWN, not 0 */
+  noData?: boolean;
 }
 
 export interface KeywordSuggestion {
@@ -20,7 +22,14 @@ export interface KeywordSuggestion {
   variations: KeywordComparison[];
   recommended: string;
   recommendedScore: number;
+  /** true when every Trends request failed: all interest values are unknown */
+  trendsUnavailable?: boolean;
+  /** Plain-language warning for the editor, set when the data is missing or partial */
+  warning?: string;
 }
+
+export const TRENDS_UNAVAILABLE_WARNING =
+  "Google Trends did not answer (Google blocks this unofficial tool). Search interest is unknown, not 0%.";
 
 export interface TrendingSearches {
   category: string;
@@ -216,20 +225,24 @@ Return ONLY the keywords, one per line. No numbering, no explanations.`;
           console.error(`Error in batch ${batchIdx + 1}:`, batchError.message || batchError);
         }
 
-        // Add zero scores for this batch if it fails
+        // Failed batch: interest is UNKNOWN. Mark it, never report it as a real 0%.
         batch.forEach(keyword => {
           allComparisons.push({
             keyword,
             relativeInterest: 0,
-            isHighest: false
+            isHighest: false,
+            noData: true
           });
         });
       }
     }
 
-    // Sort by interest and mark highest
-    allComparisons.sort((a, b) => b.relativeInterest - a.relativeInterest);
-    if (allComparisons.length > 0) {
+    // Sort by interest (keywords without data last) and mark highest - only a
+    // keyword with real data can be "highest".
+    allComparisons.sort((a, b) =>
+      (a.noData ? 1 : 0) - (b.noData ? 1 : 0) || b.relativeInterest - a.relativeInterest);
+    const trendsUnavailable = allComparisons.length > 0 && allComparisons.every(c => c.noData);
+    if (allComparisons.length > 0 && !allComparisons[0].noData) {
       allComparisons[0].isHighest = true;
     }
 
@@ -243,7 +256,13 @@ Return ONLY the keywords, one per line. No numbering, no explanations.`;
           : productName,
       variations: allComparisons,
       recommended: allComparisons[0]?.keyword || variations[0],
-      recommendedScore: allComparisons[0]?.relativeInterest || 0
+      recommendedScore: allComparisons[0]?.relativeInterest || 0,
+      trendsUnavailable,
+      ...(trendsUnavailable
+        ? { warning: TRENDS_UNAVAILABLE_WARNING }
+        : allComparisons.some(c => c.noData)
+          ? { warning: "Google Trends answered only some requests. Keywords marked 'no data' are unknown, not 0%." }
+          : {})
     };
 
   } catch (error) {
@@ -264,10 +283,13 @@ Return ONLY the keywords, one per line. No numbering, no explanations.`;
       variations: variations.map(v => ({
         keyword: v,
         relativeInterest: 0,
-        isHighest: v === fallback
+        isHighest: false,
+        noData: true
       })),
       recommended: fallback,
-      recommendedScore: 0
+      recommendedScore: 0,
+      trendsUnavailable: true,
+      warning: TRENDS_UNAVAILABLE_WARNING
     };
   }
 }
@@ -426,7 +448,7 @@ export async function suggestFocusKeyword(
   category?: string,
   googleCategory?: { name: string; fullPath: string; gender: string },
   productContext?: { description?: string; material?: string; color?: string }
-): Promise<{ focusKeyword: string; confidence: 'high' | 'medium' | 'low'; reasoning: string }> {
+): Promise<{ focusKeyword: string; confidence: 'high' | 'medium' | 'low'; reasoning: string; warning?: string }> {
 
   // Clean the product name
   const cleanProduct = productName
@@ -468,7 +490,8 @@ export async function suggestFocusKeyword(
     return {
       focusKeyword: comparison.recommended,
       confidence,
-      reasoning
+      reasoning,
+      ...(comparison.warning ? { warning: comparison.warning } : {})
     };
 
   } catch (error) {
@@ -484,7 +507,8 @@ export async function suggestFocusKeyword(
       confidence: 'low',
       reasoning: brand
         ? `Using branded format (${brand} + Category/Product) for authorized retailer SEO. Branded keywords convert better and face less competition than generic alternatives.`
-        : 'Brand name recommended for optimal results as an authorized retailer. Using fallback format.'
+        : 'Brand name recommended for optimal results as an authorized retailer. Using fallback format.',
+      warning: TRENDS_UNAVAILABLE_WARNING
     };
   }
 }
