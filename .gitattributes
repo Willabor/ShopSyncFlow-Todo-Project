@@ -1,0 +1,7 @@
+# Scripts with a "#!" line must keep LF on every checkout: on Windows (autocrlf)
+# a CRLF "#!" line made server/scripts/listing-repair-dry-run.mjs fail to load
+# in vitest (ChatDev review, 2026-12-09). The index already stores LF.
+*.sh              text eol=lf
+*.mjs             text eol=lf
+scripts/**        text eol=lf
+server/scripts/** text eol=lf
