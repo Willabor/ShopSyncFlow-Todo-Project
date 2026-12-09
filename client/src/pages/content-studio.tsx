@@ -20,6 +20,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useYoastAnalysis } from "@/hooks/useYoastAnalysis";
 import { KeywordResearchPanel } from "@/components/keyword-research-panel";
 import { GoogleCategoryModal, type GoogleCategory } from "@/components/google-category-modal";
+import { nextMetaDescription } from "@/lib/meta-description";
 import { shopifyCategoryFieldsFrom, ourCategoryForSave, statusFieldsForSave, metadataForUpdate } from "@/lib/category-fields";
 import { VendorSelect } from "@/components/vendor-select";
 import { BrandWebsiteModal } from "@/components/brand-website-modal";
@@ -1837,6 +1838,8 @@ function AIGeneratorPanel({
   // Meta description editing state (it had Copy only)
   const [isEditingMetaDesc, setIsEditingMetaDesc] = React.useState(false);
   const [editedMetaDescValue, setEditedMetaDescValue] = React.useState('');
+  // Set by a hand Save; an auto run never replaces such a value (F3)
+  const [metaDescEditedByHand, setMetaDescEditedByHand] = React.useState(false);
 
   // Meta title editing state
   const [isEditingMetaTitle, setIsEditingMetaTitle] = React.useState(false);
@@ -2042,7 +2045,8 @@ function AIGeneratorPanel({
 
   // API mutation for generating meta tags
   const generateMetaMutation = useMutation({
-    mutationFn: async () => {
+    // auto: true when started by a title change, not by the user's click (F3)
+    mutationFn: async (_vars: { auto?: boolean } | void) => {
       const response = await fetch("/api/ai/generate-meta", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2068,20 +2072,30 @@ function AIGeneratorPanel({
       const data = await response.json();
       return data;
     },
-    onSuccess: (data: { metaTitles: string[]; metaDescription: string; warnings?: string[] }) => {
+    onSuccess: (data: { metaTitles: string[]; metaDescription: string; warnings?: string[] }, vars) => {
       // Set meta title variations (5 options)
       setMetaTitleVariations(data.metaTitles);
       setSelectedMetaTitleIndex(null); // Force user to select
       setShowMetaTitleSelector(true); // Show selector
 
-      // Set meta description
-      setMetaDescription(data.metaDescription);
+      // Meta description (F3): an auto run keeps a hand-saved value; no run ever writes ''
+      const next = nextMetaDescription({
+        current: metaDescription,
+        generated: data.metaDescription,
+        auto: !!(vars && vars.auto),
+        editedByHand: metaDescEditedByHand,
+      });
+      setMetaDescription(next.value);
+      if (next.replaced) setMetaDescEditedByHand(false);
 
       // Keep old format for backward compatibility (use first title as default)
       setGeneratedMeta({
         metaTitle: data.metaTitles[0] || '',
-        metaDescription: data.metaDescription
+        metaDescription: next.value
       });
+      if (next.warning) {
+        toast({ title: "Meta description", description: next.warning });
+      }
 
       toast({
         title: "Meta Tags Generated",
@@ -2137,7 +2151,7 @@ function AIGeneratorPanel({
       // Auto-regenerate meta if it exists
       if (generatedMeta) {
         setTimeout(() => {
-          generateMetaMutation.mutate();
+          generateMetaMutation.mutate({ auto: true });
         }, 1500);
       }
 
@@ -3016,6 +3030,7 @@ function AIGeneratorPanel({
                             const v = editedMetaDescValue.trim();
                             setMetaDescription(v);
                             setGeneratedMeta({ ...generatedMeta, metaDescription: v });
+                            setMetaDescEditedByHand(true);
                             setIsEditingMetaDesc(false);
                             toast({ title: "Meta Description Saved" });
                           }}
