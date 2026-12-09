@@ -20,7 +20,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useYoastAnalysis } from "@/hooks/useYoastAnalysis";
 import { KeywordResearchPanel } from "@/components/keyword-research-panel";
 import { GoogleCategoryModal, type GoogleCategory } from "@/components/google-category-modal";
-import { shopifyCategoryFieldsFrom, ourCategoryForSave } from "@/lib/category-fields";
+import { shopifyCategoryFieldsFrom, ourCategoryForSave, statusFieldsForSave } from "@/lib/category-fields";
 import { VendorSelect } from "@/components/vendor-select";
 import { BrandWebsiteModal } from "@/components/brand-website-modal";
 import { EnrichedDataDisplay } from "@/components/enriched-data-display";
@@ -479,9 +479,9 @@ function ProductEditor({ product, originalProductId, manualSourceData }: { produ
         features: product.features,
       },
 
-      // Status fields (fixed values for local draft)
-      status: "local_draft",
-      publishStatus: "not_published",
+      // Status fields: only a NEW product starts as a local draft. An update keeps the
+      // saved status / publish status (a product linked to Shopify stayed "published").
+      ...statusFieldsForSave(!!originalProductId),
 
       // SEO fields
       metaTitle: selectedMetaTitle || null,

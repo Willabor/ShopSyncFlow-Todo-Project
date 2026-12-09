@@ -29,3 +29,13 @@ export function ourCategoryForSave(isUpdate: boolean, detectedCategory?: string 
   const c = (detectedCategory ?? "").trim();
   return c ? { category: c } : {};
 }
+
+/**
+ * Status on a Content Studio save (Speedy, 2026-12-09): it set status
+ * "local_draft" + publishStatus "not_published" as fixed values, also on a
+ * product already linked to Shopify, so Product Edit offered "Publish" instead
+ * of "Update on Shopify". Only a NEW product starts as a local draft.
+ */
+export function statusFieldsForSave(isUpdate: boolean): { status?: string; publishStatus?: string } {
+  return isUpdate ? {} : { status: "local_draft", publishStatus: "not_published" };
+}
