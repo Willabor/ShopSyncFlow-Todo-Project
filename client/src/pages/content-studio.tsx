@@ -20,7 +20,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useYoastAnalysis } from "@/hooks/useYoastAnalysis";
 import { KeywordResearchPanel } from "@/components/keyword-research-panel";
 import { GoogleCategoryModal, type GoogleCategory } from "@/components/google-category-modal";
-import { shopifyCategoryFieldsFrom, ourCategoryForSave, statusFieldsForSave } from "@/lib/category-fields";
+import { shopifyCategoryFieldsFrom, ourCategoryForSave, statusFieldsForSave, metadataForUpdate } from "@/lib/category-fields";
 import { VendorSelect } from "@/components/vendor-select";
 import { BrandWebsiteModal } from "@/components/brand-website-modal";
 import { EnrichedDataDisplay } from "@/components/enriched-data-display";
@@ -642,6 +642,12 @@ function ProductEditor({ product, originalProductId, manualSourceData }: { produ
         // (uploaded media files in productMedia table + existing images column)
         delete updateData.images;
       }
+
+      // F2: keep the saved metadata (per-image alt text included); the order-file keys go on top
+      const imagesAfterSave: string[] = keepOriginalImages
+        ? (Array.isArray(comparisonData.current?.images) ? comparisonData.current.images : [])
+        : (Array.isArray(updateData.images) ? updateData.images : []);
+      updateData.metadata = metadataForUpdate(comparisonData.current?.metadata, comparisonData.new.metadata ?? {}, imagesAfterSave);
 
       // Update existing product via PATCH
       const response = await fetch(`/api/products/${originalProductId}`, {

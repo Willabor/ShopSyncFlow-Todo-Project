@@ -1,3 +1,4 @@
+import { readImageAlts, cleanImageAlts } from "@shared/image-alts";
 /**
  * Product fields for the Shopify taxonomy category chosen in Content Studio.
  *
@@ -38,4 +39,25 @@ export function ourCategoryForSave(isUpdate: boolean, detectedCategory?: string 
  */
 export function statusFieldsForSave(isUpdate: boolean): { status?: string; publishStatus?: string } {
   return isUpdate ? {} : { status: "local_draft", publishStatus: "not_published" };
+}
+
+/**
+ * Metadata on a Content Studio UPDATE (ChatDev F2). The PATCH replaces the whole
+ * metadata jsonb, and Content Studio built a new object from the order file -
+ * the per-image alt text (imageAlts, set on Product Edit) was wiped, and the
+ * next publish sent the title as every alt. Now: keep every saved key, lay the
+ * order-file keys on top, and keep the alt text of every image the product
+ * still has after the save.
+ */
+export function metadataForUpdate(
+  current: unknown,
+  fromOrderFile: Record<string, unknown>,
+  imagesAfterSave: readonly string[],
+): Record<string, unknown> {
+  const saved = current && typeof current === "object" && !Array.isArray(current) ? (current as Record<string, unknown>) : {};
+  const merged: Record<string, unknown> = { ...saved, ...fromOrderFile };
+  const alts = cleanImageAlts(readImageAlts(saved), imagesAfterSave);
+  if (Object.keys(alts).length > 0) merged.imageAlts = alts;
+  else delete merged.imageAlts;
+  return merged;
 }
