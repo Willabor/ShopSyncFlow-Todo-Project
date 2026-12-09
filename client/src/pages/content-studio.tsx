@@ -81,6 +81,7 @@ export default function ContentStudio() {
             description: preFillData.description || "",
             features: [], // Empty for manual mode
             category: preFillData.category || "",
+            productType: preFillData.productType || undefined,
             imageUrl: preFillData.images?.[0] || "",
             msrp: parseFloat(preFillData.price) || 0,
             wholesalePrice: 0, // Not available from Product Edit
@@ -1822,6 +1823,8 @@ function AIGeneratorPanel({
 
   // Rule check per generated title (shared/title-rules.ts), keyed by title text
   const [titleProblems, setTitleProblems] = React.useState<Record<string, string[]>>({});
+  // One notice above the titles (e.g. no Focus Keyword set), instead of a mark on each title
+  const [titleNotice, setTitleNotice] = React.useState<string | null>(null);
 
   // API mutation for generating titles
   const generateTitleMutation = useMutation({
@@ -1843,7 +1846,7 @@ function AIGeneratorPanel({
           // The Focus Keyword field: titles must contain it word for word (Willabor #32909)
           targetKeyword: focusKeyword || '',
           // Our product type, the source of the gender word (never a "Unisex" default)
-          productType: product.category || null,
+          productType: product.productType || product.category || null,
           // Fit only from our data; left out when unknown
           fitType: (enrichedData?.data as any)?.fitType || undefined,
         }),
@@ -1859,11 +1862,13 @@ function AIGeneratorPanel({
         provider: data.provider,
         fallback: data.fallback,
         titleChecks: (data.titleChecks || []) as { title: string; problems: string[] }[],
+        notice: data.notice as string | undefined,
       };
     },
     onSuccess: (result) => {
-      const { titles, provider, fallback, titleChecks } = result;
+      const { titles, provider, fallback, titleChecks, notice } = result;
       setTitleProblems(Object.fromEntries(titleChecks.map((c) => [c.title, c.problems])));
+      setTitleNotice(notice ?? null);
 
       // Add brand website title as 6th option if available
       let allTitles = [...titles];
@@ -1911,6 +1916,7 @@ function AIGeneratorPanel({
           selectedTitle: generatedTitle, // Phase 4: Include selected SEO title
           // The Focus Keyword field (was "<vendor> <product name>", which ignored the field)
           targetKeyword: focusKeyword || `${selectedVendor} ${product.productName}`,
+          productType: product.productType || product.category || null,
           styleNumber: product.styleNumber,
           color: product.color,
           imageUrl: product.imageUrl, // Include product image for visual analysis
@@ -2255,6 +2261,11 @@ function AIGeneratorPanel({
                 </Button>
               </div>
 
+              {titleNotice && (
+                <div role="alert" className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-300 p-2 rounded-md">
+                  {titleNotice}
+                </div>
+              )}
               <div className="space-y-2">
                 {titleVariations.map((title, index) => {
                   // Check if this is the brand website title (6th option)
@@ -2308,7 +2319,7 @@ function AIGeneratorPanel({
                             ))}
                           </ul>
                         )}
-                        {titleProblems[title] && titleProblems[title].length === 0 && (
+                        {!titleNotice && titleProblems[title] && titleProblems[title].length === 0 && (
                           <p className="text-xs text-green-600 dark:text-green-400">✓ Passes the title rules</p>
                         )}
                       </div>

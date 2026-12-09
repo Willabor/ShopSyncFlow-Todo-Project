@@ -103,7 +103,7 @@ export function formatTitleBrand(brand: string): string {
 /** The color as it must end the title, e.g. " - Black" or " (Black)". Empty when no color. */
 export function formatTitleColorSuffix(color?: string | null): string {
   const c = (color ?? "").trim();
-  if (!c) return "";
+  if (!c || /^(n\/?a|none|unknown|-+)$/i.test(c)) return ""; // Content Studio uses "N/A" for no color
   const tc = c.toLowerCase().replace(/\b\p{L}/gu, (m) => m.toUpperCase());
   return TITLE_FORMAT.colorStyle === "paren" ? ` (${tc})` : ` - ${tc}`;
 }

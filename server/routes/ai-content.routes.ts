@@ -208,10 +208,11 @@ export function registerAiContentRoutes(
     try {
       // Gemini with a timeout per call; every title is checked (and retried once).
       const withTimeout = (p: any) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
         const timeoutPromise = new Promise<never>((_, reject) => {
-          setTimeout(() => reject(new Error('GEMINI_TIMEOUT')), GEMINI_TIMEOUT_MS);
+          timer = setTimeout(() => reject(new Error('GEMINI_TIMEOUT')), GEMINI_TIMEOUT_MS);
         });
-        return Promise.race([geminiService.generateProductTitles(p), timeoutPromise]);
+        return Promise.race([geminiService.generateProductTitles(p), timeoutPromise]).finally(() => clearTimeout(timer));
       };
 
       const result = await generateCheckedTitles(req.body, withTimeout);

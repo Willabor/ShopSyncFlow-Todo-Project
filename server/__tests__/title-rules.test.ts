@@ -186,6 +186,29 @@ describe("generateCheckedTitles: check in code, retry once", () => {
     expect(r.retried).toBe(false);
   });
 
+  it("T1: no focus keyword = one notice, no per-title mark, generate called ONCE", async () => {
+    const generate = vi.fn().mockResolvedValue(["Thrds Boys Ripped Stacked Jeans - Black", "Thrds Boys Stacked Ripped Jeans - Black"]);
+    const r = await generateCheckedTitles({ ...params, targetKeyword: "" }, generate);
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(r.retried).toBe(false);
+    expect(r.notice).toMatch(/Set a Focus Keyword first/);
+    expect(r.titleChecks.every((c) => !c.problems.includes("keyword:none-set"))).toBe(true);
+  });
+
+  it("T1: no keyword but a fixable problem (too long) still retries once", async () => {
+    const long = "Thrds Boys Ripped Stacked Jeans With Extra Words Added Here - Black";
+    const generate = vi.fn().mockResolvedValueOnce([long]).mockResolvedValueOnce(["Thrds Boys Ripped Stacked Jeans - Black"]);
+    const r = await generateCheckedTitles({ ...params, targetKeyword: "" }, generate);
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(generate.mock.calls[1][0].retryFeedback).toEqual([`length:${long.length}>60`]);
+    expect(r.titles[0]).toBe("Thrds Boys Ripped Stacked Jeans - Black");
+  });
+
+  it("'N/A' color (Content Studio's no-color value) is no color", () => {
+    expect(formatTitleColorSuffix("N/A")).toBe("");
+    expect(checkProductTitle("Thrds Boys Ripped Stacked Jeans", { ...THRDS, color: "N/A" })).toEqual([]);
+  });
+
   it("a failed retry keeps the first attempt, marked", async () => {
     const generate = vi.fn().mockResolvedValueOnce(GENERATED_16_28Z).mockRejectedValueOnce(new Error("quota"));
     const r = await generateCheckedTitles(params, generate);

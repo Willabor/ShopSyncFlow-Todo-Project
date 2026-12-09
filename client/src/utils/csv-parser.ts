@@ -19,6 +19,7 @@ export interface ParsedProduct {
   description: string;          // Vendor description (needs SEO rewrite)
   features: string[];          // Extracted from description
   category: string;            // Auto-detected (Bottoms, Outerwear, etc.)
+  productType?: string;        // Our product type from Product Edit, e.g. "Boys-Bottoms-Jeans"
   imageUrl?: string;           // Product image URL from CSV
 
   // Pricing
