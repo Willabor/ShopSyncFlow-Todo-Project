@@ -9,6 +9,7 @@ import * as bulletPointGenerator from "../services/bullet-point-generator.servic
 import { geminiModel } from "../services/ai/gemini-model.js";
 import { callBackupText, callBackupVision, isGeminiQuotaError, verifyBackup } from "../utils/ai-backup.js";
 import { descriptionMayHaveChart, SIZE_CHART_NOTICE } from "../services/size-chart-rules.js";
+import { generateCheckedTitles } from "../services/title-check.js";
 
 /** Shopify GraphQL for the size_chart_rule read; null if Shopify is not configured (= rules unreadable). */
 async function sizeChartRulesGql() {
@@ -31,27 +32,8 @@ const callBackup = (prompt: string, maxTokens: number = 2000) => callBackupText(
  * Generate product titles with the OpenAI backup (when Gemini is overloaded)
  */
 async function generateTitlesWithBackup(params: any): Promise<string[]> {
-  const gender = params.googleCategory?.gender || params.gender || 'Unisex';
-  const genderFormatted = gender === 'Men' ? "Men's" : gender === 'Women' ? "Women's" : "Unisex";
-
-  const prompt = `You are an expert e-commerce SEO copywriter. Generate 5 SEO-optimized product titles for:
-
-Product: ${params.productName}
-Brand: ${params.brand || 'Not specified'}
-Category: ${params.category}
-Gender: ${genderFormatted}
-Color: ${params.color || 'Not specified'}
-Key Features: ${params.keyFeatures?.join(', ') || 'Not specified'}
-
-Requirements:
-1. Each title MUST be 55-60 characters (including spaces)
-2. Start with brand name
-3. Include gender (${genderFormatted})
-4. Include complete product name
-5. End with color
-6. Use Title Case (not ALL CAPS)
-
-Format: Return ONLY 5 titles, numbered 1-5, one per line. No explanations.`;
+  // Same prompt as Gemini (one place for the title rules).
+  const prompt = geminiService.buildTitlePrompt(params);
 
   const text = await callBackup(prompt, 500);
 
@@ -224,15 +206,17 @@ export function registerAiContentRoutes(
     const GEMINI_TIMEOUT_MS = 45000;
 
     try {
-      // Try Gemini first with a 30-second timeout
-      const geminiPromise = geminiService.generateProductTitles(req.body);
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error('GEMINI_TIMEOUT')), GEMINI_TIMEOUT_MS);
-      });
+      // Gemini with a timeout per call; every title is checked (and retried once).
+      const withTimeout = (p: any) => {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error('GEMINI_TIMEOUT')), GEMINI_TIMEOUT_MS);
+        });
+        return Promise.race([geminiService.generateProductTitles(p), timeoutPromise]);
+      };
 
-      const titles = await Promise.race([geminiPromise, timeoutPromise]);
-      console.log('🎯 SERVER: Generated titles (Gemini):', { count: titles?.length });
-      res.json({ titles, provider: 'gemini' });
+      const result = await generateCheckedTitles(req.body, withTimeout);
+      console.log('🎯 SERVER: Generated titles (Gemini):', { count: result.titles.length, retried: result.retried });
+      res.json({ ...result, provider: 'gemini' });
     } catch (error: any) {
       console.error('Gemini title generation failed:', error.message);
 
@@ -241,8 +225,8 @@ export function registerAiContentRoutes(
           const reason = error.message === 'GEMINI_TIMEOUT' ? 'Gemini timed out (>45s)' : 'Gemini quota exceeded';
           console.log(`🔄 ${reason}, attempting the OpenAI backup for titles...`);
           verifyBackup(reason);
-          const titles = await generateTitlesWithBackup(req.body);
-          return res.json({ titles, provider: 'openai', fallback: true });
+          const result = await generateCheckedTitles(req.body, generateTitlesWithBackup);
+          return res.json({ ...result, provider: 'openai', fallback: true });
         } catch (fallbackErr: any) {
           console.error('OpenAI backup also failed:', fallbackErr.message);
           return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and the OpenAI backup failed' });

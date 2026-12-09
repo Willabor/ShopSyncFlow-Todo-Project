@@ -1,5 +1,12 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { geminiModel } from './ai/gemini-model.js';
+import {
+  TITLE_FORMAT,
+  divisionLabel,
+  formatTitleBrand,
+  formatTitleColorSuffix,
+  titleDivision,
+} from '../../shared/title-rules';
 
 /**
  * Validates that a URL is a safe external image URL to prevent SSRF attacks.
@@ -173,6 +180,9 @@ export interface GenerateTitleParams {
   googleCategory?: { name: string; fullPath: string; gender: string };
   imageUrl?: string; // Product image for visual analysis
   color?: string; // Product color (will be converted to Title Case)
+  productType?: string; // Our product type, e.g. "Boys-Bottoms-Jeans" (division source)
+  fitType?: string; // Fit from our data only (enrichment); omitted when unknown
+  retryFeedback?: string[]; // Problems of the previous attempt, for one retry
 }
 
 /**
@@ -229,6 +239,53 @@ export interface GenerateKeywordsParams {
 }
 
 /**
+ * Title prompt (walkthrough Q1/Q2, Willabor #32909): exact focus keyword, gender
+ * from our data, order Brand / Gender / Product description / Fit / Color, no
+ * invented facts, max length from TITLE_FORMAT. Every title is also checked in
+ * code afterwards (shared/title-rules.ts) - the prompt alone is not trusted.
+ */
+export function buildTitlePrompt(params: GenerateTitleParams): string {
+  const keyword = (params.targetKeyword || '').trim();
+  const brand = params.brand ? formatTitleBrand(params.brand) : '';
+  const gender = divisionLabel(titleDivision(params));
+  const productNameFormatted = toTitleCase(params.productName);
+  const colorSuffix = formatTitleColorSuffix(params.color);
+  const fit = (params.fitType || '').trim();
+  const max = TITLE_FORMAT.maxChars;
+
+  const order = [
+    brand ? `Brand "${brand}"` : null,
+    gender ? `Gender "${gender}"` : null,
+    'Product description (product type + style words from the product name, containing the focus keyword)',
+    fit ? `Fit "${fit}"` : null,
+    colorSuffix ? `Color, written exactly as "${colorSuffix.trim()}" at the very end` : null,
+  ].filter(Boolean);
+
+  return `You write product titles for an apparel store. Use ONLY the facts given below. Never invent a fit, fabric, material, feature or gender.
+
+Product facts:
+- Product name: "${productNameFormatted}"
+- Brand: ${brand || 'none'}
+- Gender: ${gender || 'none given - use NO gender word at all'}
+- Fit: ${fit || 'none given - use NO fit words'}
+- Color: ${colorSuffix ? colorSuffix.replace(/^ - |^ \(|\)$/g, '') : 'none given'}
+${params.keyFeatures?.length ? `- Key features (facts you may use): ${params.keyFeatures.join(', ')}` : ''}
+- Focus keyword: ${keyword ? `"${keyword}"` : 'none set'}
+
+Rules (all titles):
+1. ${keyword ? `The title MUST contain the exact phrase "${keyword}" word for word, back to back, once. You may reorder or drop words of the product name so the phrase fits (e.g. "Stacked Ripped Jeans" with focus keyword "stacked jeans" becomes "Ripped Stacked Jeans").` : 'No focus keyword is set; use the product name.'}
+2. Order: ${order.join(' / ')}.
+3. At most ${max} characters including spaces. Shorter is fine - never add filler words to reach a length.
+4. ${gender ? `Use the gender word "${gender}" and no other gender word (never "Unisex" unless that is the gender given).` : 'Do not use any gender word (no Men\'s, Women\'s, Boys, Girls, Kids, Unisex).'}
+5. Title Case, no ALL CAPS except the brand as written above. No promotional words, no "!".
+${params.retryFeedback?.length ? `\nYour previous titles broke these rules - fix them:\n${params.retryFeedback.map((f) => `- ${f}`).join('\n')}\n` : ''}
+Example for "Thrds" / "Boys" / focus keyword "stacked jeans" / fit "Flare Fit" / color Black:
+Thrds Boys Ripped Stacked Jeans - Flare Fit - Black
+
+Write 5 different titles that all follow the rules. Return ONLY the 5 titles, one per line, numbered 1-5.`;
+}
+
+/**
  * Generate 5 SEO-optimized product title variations
  */
 export async function generateProductTitles(params: GenerateTitleParams): Promise<string[]> {
@@ -240,107 +297,7 @@ export async function generateProductTitles(params: GenerateTitleParams): Promis
     model: geminiModel() // FREE tier, fast, good quality
   });
 
-  const keyword = params.targetKeyword || params.productName;
-
-  // Determine gender from googleCategory or gender parameter
-  const gender = params.googleCategory?.gender || params.gender || 'Unisex';
-  const genderFormatted = gender === 'Men' ? "Men's" : gender === 'Women' ? "Women's" : "Unisex";
-
-  // Format product name to Title Case (SEO best practice: NEVER use ALL CAPS)
-  const productNameFormatted = toTitleCase(params.productName);
-
-  // Format color to Title Case (SEO best practice: NEVER use ALL CAPS)
-  const colorFormatted = params.color ? toTitleCase(params.color) : '';
-
-  const prompt = `You are an expert e-commerce SEO copywriter who follows apparel SEO best practices (Amazon, Shopify, Google Shopping standards).
-
-Product Information:
-- **PRODUCT NAME (MANDATORY): "${productNameFormatted}"** ← USE THIS EXACT NAME IN TITLE CASE (NOT ALL CAPS)
-- Category: ${params.category}
-- Brand: ${params.brand || 'Not specified'}
-- Price: $${params.price || 'Not specified'}
-- Key Features: ${params.keyFeatures?.join(', ') || 'Not specified'}
-${params.vendorDescription ? `- **Vendor Description** (use for context): ${params.vendorDescription}` : ''}
-- Target Keyword: ${keyword}
-- **GENDER (MANDATORY): ${genderFormatted}** ← YOU MUST USE THIS EXACT GENDER IN ALL TITLES
-${colorFormatted ? `- **COLOR (MANDATORY): ${colorFormatted}** ← YOU MUST USE THIS EXACT COLOR IN TITLE CASE (First Letter Capitalized)` : ''}
-
-CRITICAL APPAREL SEO RULES YOU MUST FOLLOW:
-
-1. **CHARACTER LENGTH (ABSOLUTELY MANDATORY - NO EXCEPTIONS):**
-   - ✅ MINIMUM: 55 characters (including all spaces, hyphens, punctuation)
-   - ✅ MAXIMUM: 60 characters (including all spaces, hyphens, punctuation)
-   - ⚠️ EVERY TITLE MUST BE BETWEEN 55-60 CHARACTERS - THIS IS NON-NEGOTIABLE
-   - 🔢 COUNT METHOD: Include EVERY character (letters + spaces + hyphens + punctuation)
-   - ❌ REJECT any title under 55 or over 60 characters
-   - 📊 Example counts:
-     * "EPTM Men's Freeway Pants - Baggy Fit - Black" = 44 chars ❌ TOO SHORT
-     * "EPTM Men's Freeway Pants - Relaxed Baggy Fit - Black" = 54 chars ❌ TOO SHORT
-     * "EPTM Men's Freeway Pants - Relaxed Baggy Style - Black" = 56 chars ✅ PERFECT
-     * "EPTM Men's Freeway Pants - Relaxed Baggy Fit Style - Black" = 60 chars ✅ PERFECT
-
-2. **Brand First**: Brand "${params.brand}" MUST be in the FIRST 3 WORDS
-3. **Complete Product Name MANDATORY**: USE THE COMPLETE PRODUCT NAME "${productNameFormatted}" - DO NOT shorten it!
-4. **Gender MANDATORY**: ALL titles MUST include "${genderFormatted}" (no exceptions!)
-5. **Color MANDATORY**: ALL titles MUST end with the exact color "${colorFormatted || 'specify color'}" in Title Case (no exceptions!)
-6. **Format**: [${params.brand}] [${genderFormatted}] [${productNameFormatted}] - [KEY FEATURE/DESCRIPTORS] - ${colorFormatted || '[COLOR]'}
-7. **Title Case Formatting**: Use Title Case (First Letter Capitalized) for color - "Concrete" NOT "CONCRETE", "Space Gray" NOT "SPACE GRAY"
-8. **Color Placement**: Use EXACT color name "${colorFormatted || ''}" at the END (NOT at the beginning)
-
-Format Breakdown:
-- Start with BRAND: "${params.brand}"
-- Add GENDER: "${genderFormatted}" (MANDATORY)
-- Add COMPLETE PRODUCT NAME: "${productNameFormatted}" (DO NOT shorten! Use the FULL name provided in Title Case)
-- Add DESCRIPTIVE FEATURES/ADJECTIVES to reach 55-60 characters (e.g., "Relaxed Baggy Fit", "High-Rise Slim Fit", "Lightweight Breathable")
-- End with EXACT COLOR IN TITLE CASE: "${colorFormatted || '[color]'}" (e.g., "Concrete" NOT "CONCRETE")
-
-HOW TO REACH 55-60 CHARACTERS:
-- Base format typically gives 40-48 characters: "${params.brand} ${genderFormatted} ${productNameFormatted} - [Feature] - ${colorFormatted}"
-- ADD DESCRIPTIVE WORDS to reach 55-60:
-  * Add adjectives: "Relaxed", "Premium", "Classic", "Modern", "Stylish"
-  * Add fit descriptors: "Slim Fit", "Baggy Fit", "Athletic Fit", "Regular Fit"
-  * Combine features: "Relaxed Baggy Fit", "High-Rise Skinny Fit", "Cropped Wide Leg"
-  * Add material: "Cotton Blend", "Denim Stretch", "Fleece Lined"
-
-WRONG EXAMPLES (DO NOT DO THIS):
-❌ "${params.brand} ${genderFormatted} Hoodie - Boxy Fit - ${colorFormatted}" (Missing product name)
-❌ "${params.brand} ${genderFormatted} ${productNameFormatted} - Fit - ${colorFormatted}" (TOO SHORT - add more descriptors)
-❌ "${params.brand} ${genderFormatted} ${productNameFormatted} - ${colorFormatted}" (TOO SHORT - missing features)
-
-CORRECT EXAMPLES (55-60 CHARACTERS):
-✅ "${params.brand} ${genderFormatted} ${productNameFormatted} - Relaxed Baggy Fit - ${colorFormatted}" (55-60 chars)
-✅ "${params.brand} ${genderFormatted} ${productNameFormatted} - Premium Streetwear - ${colorFormatted}" (55-60 chars)
-
-Generate 5 title variations that ALL meet these requirements:
-1. Standard apparel format variation (with descriptive features to reach 55-60 chars)
-2. Feature-focused variation (emphasize key feature + adjectives to reach 55-60 chars)
-3. Style-focused variation (emphasize style/fit + descriptors to reach 55-60 chars)
-4. Material-focused variation (if material is a key feature + descriptors to reach 55-60 chars)
-5. Occasion-focused variation (casual, athletic, formal + descriptors to reach 55-60 chars)
-
-CRITICAL CAPITALIZATION RULES (Amazon/Google Shopping/Shopify Compliance):
-- ✅ USE Title Case: "Concrete", "Space Gray", "Navy Blue"
-- ❌ NEVER use ALL CAPS: "CONCRETE", "SPACE GRAY" (violates platform guidelines)
-- BRAND must be first, "${genderFormatted}" must be included, COLOR IN TITLE CASE "${colorFormatted || ''}" must be last
-- DO NOT paraphrase the color (e.g., "Concrete" should stay "Concrete", NOT "Grey" or "Neutral")
-- DO NOT use ALL CAPS for color (e.g., "CONCRETE" is WRONG, must be "Concrete")
-
-⚠️ BEFORE GENERATING EACH TITLE:
-1. Draft the title
-2. COUNT every character (including spaces, hyphens, punctuation)
-3. If under 55 characters → ADD descriptive words (adjectives, features, materials)
-4. If over 60 characters → REMOVE less important words
-5. Verify count is between 55-60 before including in output
-
-⚠️ FINAL VALIDATION CHECKLIST (ALL 5 TITLES MUST PASS):
-✅ Character count: 55-60 characters (count spaces, hyphens, punctuation)
-✅ Brand first: "${params.brand}" in first 3 words
-✅ Gender included: "${genderFormatted}" present
-✅ Complete product name: "${productNameFormatted}" not shortened
-✅ Color at end: "${colorFormatted || '[color]'}" in Title Case
-✅ No ALL CAPS: Color and product name in Title Case only
-
-Return ONLY the 5 titles, one per line, numbered 1-5. No explanations, no character counts, just titles.`;
+  const prompt = buildTitlePrompt(params);
 
   try {
     const result = await model.generateContent(prompt);

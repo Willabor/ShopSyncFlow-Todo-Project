@@ -30,6 +30,7 @@ import { ProductDuplicateDialog } from "@/components/product-duplicate-dialog";
 import { ProductMatchSelector } from "@/components/ProductMatchSelector";
 import { ComparisonCard } from "@/components/ComparisonCard";
 import type { ProductMatch } from "@/hooks/use-product-enrichment";
+import { TITLE_FORMAT, describeTitleProblem } from "@shared/title-rules";
 
 export default function ContentStudio() {
   const { user } = useAuth();
@@ -1819,6 +1820,9 @@ function AIGeneratorPanel({
   const [isEditingMetaTitle, setIsEditingMetaTitle] = React.useState(false);
   const [editedMetaTitleValue, setEditedMetaTitleValue] = React.useState('');
 
+  // Rule check per generated title (shared/title-rules.ts), keyed by title text
+  const [titleProblems, setTitleProblems] = React.useState<Record<string, string[]>>({});
+
   // API mutation for generating titles
   const generateTitleMutation = useMutation({
     mutationFn: async () => {
@@ -1836,6 +1840,12 @@ function AIGeneratorPanel({
           vendorDescription: product.description, // Full vendor description for context
           googleCategory: googleCategory, // Include full category object with gender
           imageUrl: product.imageUrl, // Include product image for visual analysis
+          // The Focus Keyword field: titles must contain it word for word (Willabor #32909)
+          targetKeyword: focusKeyword || '',
+          // Our product type, the source of the gender word (never a "Unisex" default)
+          productType: product.category || null,
+          // Fit only from our data; left out when unknown
+          fitType: (enrichedData?.data as any)?.fitType || undefined,
         }),
       });
 
@@ -1844,10 +1854,16 @@ function AIGeneratorPanel({
       }
 
       const data = await response.json();
-      return { titles: data.titles, provider: data.provider, fallback: data.fallback }; // Return titles + provider info
+      return {
+        titles: data.titles,
+        provider: data.provider,
+        fallback: data.fallback,
+        titleChecks: (data.titleChecks || []) as { title: string; problems: string[] }[],
+      };
     },
     onSuccess: (result) => {
-      const { titles, provider, fallback } = result;
+      const { titles, provider, fallback, titleChecks } = result;
+      setTitleProblems(Object.fromEntries(titleChecks.map((c) => [c.title, c.problems])));
 
       // Add brand website title as 6th option if available
       let allTitles = [...titles];
@@ -1893,7 +1909,8 @@ function AIGeneratorPanel({
           keyFeatures: product.features,
           vendorDescription: product.description, // Full vendor description for context
           selectedTitle: generatedTitle, // Phase 4: Include selected SEO title
-          targetKeyword: `${selectedVendor} ${product.productName}`,
+          // The Focus Keyword field (was "<vendor> <product name>", which ignored the field)
+          targetKeyword: focusKeyword || `${selectedVendor} ${product.productName}`,
           styleNumber: product.styleNumber,
           color: product.color,
           imageUrl: product.imageUrl, // Include product image for visual analysis
@@ -2281,11 +2298,19 @@ function AIGeneratorPanel({
                             <Badge className="bg-green-600 text-xs">Brand Website</Badge>
                           )}
                         </div>
-                        <CharacterCounter
-                          current={title.length}
-                          min={55}
-                          max={60}
-                        />
+                        <p className={`text-xs ${title.length > TITLE_FORMAT.maxChars ? 'text-red-600' : 'text-muted-foreground'}`}>
+                          {title.length}/{TITLE_FORMAT.maxChars} characters
+                        </p>
+                        {titleProblems[title] && titleProblems[title].length > 0 && (
+                          <ul className="text-xs text-red-600 dark:text-red-400 list-disc list-inside" data-testid="title-problems">
+                            {titleProblems[title].map((code) => (
+                              <li key={code}>{describeTitleProblem(code)}</li>
+                            ))}
+                          </ul>
+                        )}
+                        {titleProblems[title] && titleProblems[title].length === 0 && (
+                          <p className="text-xs text-green-600 dark:text-green-400">✓ Passes the title rules</p>
+                        )}
                       </div>
                     </label>
                   );
