@@ -220,6 +220,35 @@ describe('updateProduct (service)', () => {
     expect(result.warnings.join(' ')).not.toMatch(/kept|NOT updated/);
   });
 
+  it('R1 end to end: one /uploads file, two updates = ONE Shopify image, same id', async () => {
+    const os = await import('node:os');
+    const fsp = await import('node:fs/promises');
+    const nodePath = await import('node:path');
+    const tmp = await fsp.mkdtemp(nodePath.join(os.tmpdir(), 'r1-'));
+    await fsp.mkdir(nodePath.join(tmp, 'server', 'uploads', 'products'), { recursive: true });
+    await fsp.writeFile(nodePath.join(tmp, 'server', 'uploads', 'products', 'tee.jpg'), 'img');
+    const upload = '/uploads/products/tee.jpg';
+    const cwd = process.cwd();
+    try {
+      process.chdir(tmp); // buildImageEntries reads path.join(process.cwd(), 'server', url)
+      liveImages = [];
+      installFetch();
+      const p1 = { ...product, tenantId: 't1', images: [upload], metadata: { shopifyImageIds: [] } };
+      await service.updateProduct(p1);
+      expect(put().body.product.images).toEqual([{ attachment: Buffer.from('img').toString('base64'), alt: product.title }]);
+      const stored = storageMock.updateProduct.mock.calls.at(-1)![2].metadata;
+      expect(stored.shopifyImageIdByUrl).toEqual({ [upload]: 900 });
+      // Shopify now serves it from its CDN under a different name
+      liveImages = [{ id: 900, src: `${CDN}tee_1a2b.jpg`, position: 1 }];
+      installFetch();
+      await service.updateProduct({ ...p1, metadata: stored });
+      expect(put().body.product.images).toEqual([{ id: 900, alt: product.title }]);
+    } finally {
+      process.chdir(cwd);
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
   it('live images cannot be read -> no images field (Shopify keeps its own) + a warning', async () => {
     liveImages = null;
     installFetch();
