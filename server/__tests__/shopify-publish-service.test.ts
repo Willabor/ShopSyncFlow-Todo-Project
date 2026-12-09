@@ -33,6 +33,8 @@ let liveSeo: { title: string | null; description: string | null } | null = { tit
 let liveSeoFails = false;
 // The product's tags as Shopify has them now (read before the PUT); null = read fails
 let liveTags: string[] | null = [];
+// How Shopify answers the category productUpdate: ok | userError | down
+let categoryMode: 'ok' | 'userError' | 'down' = 'ok';
 
 function installFetch(createdHandle: string) {
   calls = [];
@@ -48,6 +50,11 @@ function installFetch(createdHandle: string) {
     if (url.includes('/graphql.json') && body.query.includes('ProductTags')) {
       if (liveTags === null) return { ok: false, status: 503, json: async () => ({}), text: async () => 'Service Unavailable' };
       return json({ data: { product: { tags: liveTags } } });
+    }
+    if (url.includes('/graphql.json') && body.variables?.input?.category) {
+      if (categoryMode === 'down') return { ok: false, status: 503, json: async () => ({}), text: async () => 'Service Unavailable' };
+      if (categoryMode === 'userError') return json({ data: { productUpdate: { product: null, userErrors: [{ field: ['category'], message: 'Category is invalid' }] } } });
+      return json({ data: { productUpdate: { product: { id: body.variables.input.id, category: { id: body.variables.input.category } }, userErrors: [] } } });
     }
     if (url.includes('/graphql.json')) {
       return json({ data: { productUpdate: { product: { id: body.variables.input.id, seo: body.variables.input.seo ?? null, category: null }, userErrors: [] } } });
@@ -86,7 +93,7 @@ describe('ShopifyPublishService', () => {
     storageMock.updateProductVariant.mockResolvedValue({});
     ({ shopifyPublishService: service } = await import('../services/shopify-publish.service'));
   });
-  afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); liveSeo = { title: null, description: null }; liveSeoFails = false; liveTags = []; });
+  afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); liveSeo = { title: null, description: null }; liveSeoFails = false; liveTags = []; categoryMode = 'ok'; });
 
   // Decision B: Shopify wins, per field
   const seoWrites = () => calls.filter((c) => c.url.includes('/graphql.json') && c.body.variables?.input?.seo).map((c) => c.body.variables.input.seo);
@@ -211,6 +218,28 @@ describe('ShopifyPublishService', () => {
       installFetch('smoke-rise-men-unbroken-tee-black');
       await service.publishProduct({ ...baseProduct, tags: 'Boys' }, false);
       expect(calls.some((c) => c.url.includes('/graphql.json') && c.body.query?.includes('ProductTags'))).toBe(false);
+    });
+  });
+
+  // ChatDev F5: a failed category sync is a warning, not a silent log line
+  describe('F5: category sync result reaches the user', () => {
+    const withCategory = { ...seoProduct, tenantId: 't1', shopifyCategoryId: 'gid://shopify/TaxonomyCategory/aa-1-25-1-4' };
+    const quiet = () => vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    it('saved and confirmed: no warning', async () => {
+      installFetch('x');
+      const r = await service.updateProduct(withCategory);
+      expect(r.warnings.filter((w: string) => /category/i.test(w))).toEqual([]);
+    });
+    it('Shopify userError: warning on update', async () => {
+      installFetch('x'); categoryMode = 'userError'; quiet();
+      const r = await service.updateProduct(withCategory);
+      expect(r.warnings.join(' ')).toMatch(/Shopify category not saved: Category is invalid/);
+    });
+    it('request fails: warning on create', async () => {
+      installFetch('x'); categoryMode = 'down'; quiet();
+      const r = await service.publishProduct({ ...baseProduct, tenantId: 't1', shopifyCategoryId: 'aa-1-25-1-4' }, false);
+      expect(r.warnings.join(' ')).toMatch(/Shopify category not saved/);
     });
   });
 

@@ -513,13 +513,14 @@ export class ShopifyPublishService {
         await this.setupPerLocationInventory(product.tenantId, response.product.variants, variants);
       }
 
-      // Sync Shopify taxonomy category if set (non-blocking)
-      if (product.shopifyCategoryId && product.tenantId) {
-        await this.syncCategoryToShopify(product, shopifyProductId);
-      }
-
       // SEO title/description via the GraphQL seo input (non-blocking, reported as warning)
       const warnings: string[] = [];
+
+      // Sync Shopify taxonomy category if set (non-blocking; a failure is a warning - F5)
+      if (product.shopifyCategoryId && product.tenantId) {
+        const categoryWarning = await this.syncCategoryToShopify(product, shopifyProductId);
+        if (categoryWarning) warnings.push(categoryWarning);
+      }
       const seoWarning = await this.syncSeoToShopify(product, shopifyProductId);
       if (seoWarning) warnings.push(seoWarning);
 
@@ -627,9 +628,10 @@ export class ShopifyPublishService {
         await this.setupPerLocationInventory(product.tenantId, response.product.variants, variants);
       }
 
-      // Sync Shopify taxonomy category if set (non-blocking)
+      // Sync Shopify taxonomy category if set (non-blocking; a failure is a warning - F5)
       if (product.shopifyCategoryId && product.tenantId) {
-        await this.syncCategoryToShopify(product, shopifyProductId);
+        const categoryWarning = await this.syncCategoryToShopify(product, shopifyProductId);
+        if (categoryWarning) warnings.push(categoryWarning);
       }
 
       // SEO title/description via the GraphQL seo input (non-blocking, reported as warning)
@@ -1208,14 +1210,14 @@ export class ShopifyPublishService {
   private async syncCategoryToShopify(
     product: Product,
     shopifyProductId: string
-  ): Promise<void> {
+  ): Promise<string | null> {
     const localProductId = product.id;
     const shopifyCategoryId = product.shopifyCategoryId;
     const tenantId = product.tenantId;
 
     if (!shopifyCategoryId || !tenantId) {
       console.warn(`Category sync skipped for product ${localProductId}: missing categoryId or tenantId`);
-      return;
+      return null;
     }
 
     try {
@@ -1269,7 +1271,10 @@ export class ShopifyPublishService {
       if (result.productUpdate?.userErrors?.length > 0) {
         const errors = result.productUpdate.userErrors;
         console.warn(`Category sync GraphQL errors for product ${localProductId}:`, errors);
-        return;
+        return `Shopify category not saved: ${errors.map((e) => e.message).join("; ")}`;
+      }
+      if (!result.productUpdate?.product || result.productUpdate.product.category?.id !== categoryGid) {
+        return `Shopify category not saved: Shopify did not confirm ${categoryGid}`;
       }
 
       // Update the sync timestamp in database
@@ -1281,9 +1286,11 @@ export class ShopifyPublishService {
       } catch (dbError) {
         console.warn(`Failed to update category sync timestamp for product ${localProductId}:`, dbError);
       }
+      return null;
     } catch (error) {
-      // Non-blocking: log warning but don't throw
+      // Non-blocking, but reported: the publish is not shown as clean (F5)
       console.warn(`Failed to sync category to Shopify for product ${localProductId}:`, error);
+      return `Shopify category not saved: ${error instanceof Error ? error.message : "request failed"}`;
     }
   }
 
