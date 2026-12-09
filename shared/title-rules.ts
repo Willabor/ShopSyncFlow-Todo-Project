@@ -180,6 +180,12 @@ export function describeTitleProblem(code: string): string {
       return `Color ${rest}`;
     case "gender":
       return `Wrong gender word ${rest}`;
+    case "fabric":
+    case "feature":
+    case "care":
+    case "fit":
+    case "source":
+      return `Invented ${rule}: ${rest}`;
     default:
       return code;
   }

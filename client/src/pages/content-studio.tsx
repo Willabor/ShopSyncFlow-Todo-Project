@@ -1876,6 +1876,13 @@ function AIGeneratorPanel({
           productType: product.productType || product.category || null,
           // Fit only from our data; left out when unknown
           fitType: (enrichedData?.data as any)?.fitType || undefined,
+          // Our data for the fact-word check on titles (same as the description gets)
+          enrichedData: enrichedData?.data ? {
+            materialComposition: enrichedData.data.materialComposition,
+            careInstructions: enrichedData.data.careInstructions,
+            features: enrichedData.data.features,
+            brandDescription: enrichedData.data.brandDescription,
+          } : null,
         }),
       });
 

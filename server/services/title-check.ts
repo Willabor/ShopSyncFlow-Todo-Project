@@ -1,5 +1,7 @@
 /** Title check + one retry (Willabor #32909). Pure: the AI call is passed in. */
 import { checkTitles, titleDivision, type CheckedTitle } from "../../shared/title-rules";
+import { factWordProblems } from "../../shared/description-rules";
+import { descriptionDataText } from "./description-check";
 
 export const NO_KEYWORD_NOTICE = "Set a Focus Keyword first: titles are not checked for it.";
 
@@ -23,8 +25,14 @@ export async function generateCheckedTitles(
   // one notice above the titles, no per-title mark, no retry for it.
   const noKeyword = !String(params.targetKeyword ?? "").trim();
   const notice = noKeyword ? NO_KEYWORD_NOTICE : undefined;
+  // Fact words in a title must be in our data too (ChatDev): an invented 'Denim'
+  // would otherwise make every description fail, since the description must use the title.
+  const dataText = descriptionDataText(params);
   const check = (titles: string[]) =>
-    checkTitles(titles, ctx).map((c) => ({ ...c, problems: c.problems.filter((p) => p !== "keyword:none-set") }));
+    checkTitles(titles, ctx).map((c) => ({
+      ...c,
+      problems: [...c.problems.filter((p) => p !== "keyword:none-set"), ...factWordProblems(c.title, dataText)],
+    }));
 
   let checks = check(await generate(params));
   let retried = false;

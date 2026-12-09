@@ -216,3 +216,33 @@ describe("generateCheckedTitles: check in code, retry once", () => {
     expect(r.titleChecks.every((c) => c.problems.length > 0)).toBe(true);
   });
 });
+
+describe("ChatDev should-fix: fact words in a title must be in our data", () => {
+  const params = {
+    productName: "Boys Stacked Ripped Jeans",
+    brand: "Thrds",
+    color: "Black",
+    targetKeyword: "stacked jeans",
+    productType: "Boys-Bottoms-Jeans",
+  };
+
+  it("'Denim' with no denim in our data is flagged on the title, and fed to the retry", async () => {
+    const generate = vi
+      .fn()
+      .mockResolvedValueOnce(["Thrds Boys Ripped Stacked Jeans Denim - Black"])
+      .mockResolvedValueOnce(["Thrds Boys Ripped Stacked Jeans - Black"]);
+    const r = await generateCheckedTitles(params, generate);
+    expect(generate.mock.calls[1][0].retryFeedback).toContain("fabric:'denim' not in our data");
+    expect(r.titles[0]).toBe("Thrds Boys Ripped Stacked Jeans - Black");
+    const denim = r.titleChecks.find((c) => /denim/i.test(c.title))!;
+    expect(denim.problems).toContain("fabric:'denim' not in our data");
+    expect(describeTitleProblem("fabric:'denim' not in our data")).toBe("Invented fabric: 'denim' not in our data");
+  });
+
+  it("'Denim' passes when our data says denim (enrichment material)", async () => {
+    const generate = vi.fn().mockResolvedValueOnce(["Thrds Boys Ripped Stacked Jeans Denim - Black"]);
+    const r = await generateCheckedTitles({ ...params, enrichedData: { materialComposition: "98% cotton denim" } }, generate);
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(r.titleChecks[0].problems).toEqual([]);
+  });
+});

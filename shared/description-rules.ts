@@ -157,6 +157,24 @@ export function canonFact(phrase: string): string {
   return p;
 }
 
+/**
+ * Fact words in a text that are not in our data (F4: the matched phrase itself,
+ * every match). Used for descriptions and, since ChatDev's review, for titles:
+ * an invented 'Denim' in a title is flagged on the title itself.
+ */
+export function factWordProblems(text: string, dataText: string): string[] {
+  const data = dataText.toLowerCase();
+  const out: string[] = [];
+  for (const f of FACT_WORDS) {
+    const all = new RegExp(f.word.source, "gi");
+    const inData = new Set(Array.from(data.matchAll(all), (m) => canonFact(m[0])));
+    for (const m of text.matchAll(all)) {
+      if (!inData.has(canonFact(m[0]))) out.push(`${f.code.split(":")[0]}:'${m[0].toLowerCase()}' not in our data`);
+    }
+  }
+  return Array.from(new Set(out));
+}
+
 export interface DescriptionContext {
   focusKeyword?: string | null;
   /** The selected product title; the description names the product by it. */
@@ -216,15 +234,7 @@ export function checkDescription(html: string, ctx: DescriptionContext): string[
     }
   }
 
-  // F4 (ChatDev): every fact phrase in the text must be in our data ITSELF, not just
-  // some member of its group ('button fly' does not pass on data 'zip fly').
-  for (const f of FACT_WORDS) {
-    const all = new RegExp(f.word.source, "gi");
-    const inData = new Set(Array.from(data.matchAll(all), (m) => canonFact(m[0])));
-    for (const m of text.matchAll(all)) {
-      if (!inData.has(canonFact(m[0]))) codes.push(`${f.code.split(":")[0]}:'${m[0].toLowerCase()}' not in our data`);
-    }
-  }
+  codes.push(...factWordProblems(text, data));
 
   if (!ctx.hasBrandData && /about the brand/i.test(text)) codes.push("brand:section without brand data");
 
