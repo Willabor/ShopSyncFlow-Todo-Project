@@ -7,6 +7,8 @@
  * Enhanced with case-insensitive and word-form flexible matching (like Yoast Premium)
  */
 
+import { containsExactPhrase, normalizeForMatch } from "@shared/title-rules";
+
 /**
  * Normalize text for keyword matching (like Google does)
  * - Lowercase everything
@@ -24,32 +26,17 @@ function normalizeForMatching(text: string): string {
 }
 
 /**
- * Check if keyword appears in text (flexible matching like Yoast Premium)
- * Handles case insensitivity, word forms, and word order
+ * Does the text contain the focus keyword EXACTLY, word for word and back to
+ * back (Willabor #32909)? Case and punctuation are ignored; word order is not.
+ * The old check passed when 80% of the words appeared anywhere, in any order.
  */
 function keywordMatches(text: string, keyword: string): boolean {
-  const normalizedText = normalizeForMatching(text);
-  const normalizedKeyword = normalizeForMatching(keyword);
-
-  // Check for exact phrase match first
-  if (normalizedText.includes(normalizedKeyword)) {
-    return true;
-  }
-
-  // Check if all words from keyword appear in text (any order)
-  const keywordWords = normalizedKeyword.split(/\s+/).filter(w => w.length > 2); // Ignore short words like "a", "of"
-  const textWords = normalizedText.split(/\s+/);
-
-  // At least 80% of keyword words must appear in text
-  const matchedWords = keywordWords.filter(kw =>
-    textWords.some(tw => tw.includes(kw) || kw.includes(tw))
-  );
-
-  return matchedWords.length >= Math.ceil(keywordWords.length * 0.8);
+  return containsExactPhrase(text, keyword);
 }
 
 /**
- * Get percentage of keyword words that appear in text
+ * Share of the keyword's words that appear somewhere in the text - only used to
+ * explain a miss ("all words are there, but not as the exact phrase").
  */
 function getKeywordCoverage(text: string, keyword: string): number {
   const normalizedText = normalizeForMatching(text);
@@ -58,12 +45,23 @@ function getKeywordCoverage(text: string, keyword: string): number {
 
   if (keywordWords.length === 0) return 0;
 
-  const matchedWords = keywordWords.filter(kw =>
-    textWords.some(tw => tw.includes(kw) || kw.includes(tw))
-  );
+  const matchedWords = keywordWords.filter(kw => textWords.includes(kw));
 
   return (matchedWords.length / keywordWords.length) * 100;
 }
+
+/** Count of exact-phrase occurrences (whole words). */
+function exactPhraseCount(text: string, keyword: string): number {
+  const t = ` ${normalizeForMatch(text)} `;
+  const k = normalizeForMatch(keyword);
+  if (!k) return 0;
+  return t.split(` ${k} `).length - 1;
+}
+
+const missText = (coverage: number, keyword: string, where: string) =>
+  coverage >= 100
+    ? `All words of "${keyword}" are in the ${where}, but not as the exact phrase. Use "${keyword}" word for word.`
+    : `Focus keyword "${keyword}" is not in the ${where} word for word.`;
 
 export interface YoastAnalysisResult {
   overallScore: 'red' | 'orange' | 'green';
@@ -116,20 +114,22 @@ export async function analyzeContent(params: AnalyzeContentParams): Promise<Yoas
   // SEO CHECKS (9 total)
   // ============================================================================
 
-  // 1. SEO Title Length (50-60 chars optimal)
+  // 1. SEO Title Length: 30-60 is green (Speedy) - never ask for filler
   const titleLength = params.title.length;
   checks.push({
     id: 'title-length',
     name: 'SEO Title Length',
-    score: titleLength >= 50 && titleLength <= 60
+    score: titleLength >= 30 && titleLength <= 60
       ? 'green'
-      : titleLength >= 40 && titleLength < 50 || titleLength > 60 && titleLength <= 70
+      : titleLength > 0 && titleLength < 30 || titleLength > 60 && titleLength <= 70
       ? 'orange'
       : 'red',
-    text: titleLength >= 50 && titleLength <= 60
-      ? `Perfect! Title is ${titleLength} characters (optimal: 50-60).`
-      : titleLength < 50
-      ? `Title is ${titleLength} characters. Add ${50 - titleLength} more for better visibility.`
+    text: titleLength >= 30 && titleLength <= 60
+      ? `Good: title is ${titleLength} characters (max 60).`
+      : titleLength === 0
+      ? `No title.`
+      : titleLength < 30
+      ? `Title is ${titleLength} characters - short; fine if it is complete.`
       : `Title is ${titleLength} characters. Remove ${titleLength - 60} to avoid truncation in search results.`,
     category: 'seo'
   });
@@ -157,21 +157,15 @@ export async function analyzeContent(params: AnalyzeContentParams): Promise<Yoas
   const titleCoverage = getKeywordCoverage(params.title, params.keyword);
   const titleWords = normalizeForMatching(params.title).split(/\s+/);
   const keywordWords = normalizeForMatching(params.keyword).split(/\s+/).filter(w => w.length > 2);
-  const keywordAtStart = titleWords.slice(0, 5).some(word =>
-    keywordWords.some(kw => word.includes(kw) || kw.includes(word))
-  );
+  void titleWords; void keywordWords;
 
   checks.push({
     id: 'keyword-in-title',
     name: 'Keyword in Title',
-    score: keywordInTitle && keywordAtStart ? 'green' : keywordInTitle ? 'orange' : titleCoverage >= 60 ? 'orange' : 'red',
-    text: keywordInTitle && keywordAtStart
-      ? `Excellent! Focus keyword "${params.keyword}" appears at the beginning of the title (${titleCoverage.toFixed(0)}% match).`
-      : keywordInTitle
-      ? `Good! Focus keyword "${params.keyword}" found in title (${titleCoverage.toFixed(0)}% match). Move it closer to the start for better SEO.`
-      : titleCoverage >= 60
-      ? `Partial match (${titleCoverage.toFixed(0)}%): Most keyword words found in title. Add remaining words for better rankings.`
-      : `Focus keyword "${params.keyword}" not found in title. Add it for better rankings.`,
+    score: keywordInTitle ? 'green' : 'red',
+    text: keywordInTitle
+      ? `Focus keyword "${params.keyword}" is in the title word for word.`
+      : missText(titleCoverage, params.keyword, 'title'),
     category: 'seo'
   });
 
@@ -179,21 +173,15 @@ export async function analyzeContent(params: AnalyzeContentParams): Promise<Yoas
   const keywordInMeta = keywordMatches(params.metaDescription, params.keyword);
   const metaCoverage = getKeywordCoverage(params.metaDescription, params.keyword);
   const metaWords = normalizeForMatching(params.metaDescription).split(/\s+/);
-  const keywordInFirst10 = metaWords.slice(0, 10).some(word =>
-    keywordWords.some(kw => word.includes(kw) || kw.includes(word))
-  );
+  void metaWords;
 
   checks.push({
     id: 'keyword-in-meta',
     name: 'Keyword in Meta Description',
-    score: keywordInMeta && keywordInFirst10 ? 'green' : keywordInMeta ? 'orange' : metaCoverage >= 60 ? 'orange' : 'red',
-    text: keywordInMeta && keywordInFirst10
-      ? `Great! Focus keyword "${params.keyword}" appears in first 10 words of meta (${metaCoverage.toFixed(0)}% match).`
-      : keywordInMeta
-      ? `Focus keyword "${params.keyword}" found in meta (${metaCoverage.toFixed(0)}% match). Move it to the first 10 words for better CTR.`
-      : metaCoverage >= 60
-      ? `Partial match (${metaCoverage.toFixed(0)}%): Most keyword words in meta. Add remaining words for better CTR.`
-      : `Focus keyword "${params.keyword}" not in meta description. Add it for better click-through rates.`,
+    score: keywordInMeta ? 'green' : 'red',
+    text: keywordInMeta
+      ? `Focus keyword "${params.keyword}" is in the meta description word for word.`
+      : missText(metaCoverage, params.keyword, 'meta description'),
     category: 'seo'
   });
 
@@ -206,56 +194,45 @@ export async function analyzeContent(params: AnalyzeContentParams): Promise<Yoas
   checks.push({
     id: 'keyword-in-intro',
     name: 'Keyword in Introduction',
-    score: keywordInIntro ? 'green' : introCoverage >= 60 ? 'orange' : 'red',
+    score: keywordInIntro ? 'green' : 'red',
     text: keywordInIntro
-      ? `Perfect! Focus keyword appears in the first 100 words (${introCoverage.toFixed(0)}% match).`
-      : introCoverage >= 60
-      ? `Partial match (${introCoverage.toFixed(0)}%): Most keyword words in intro. Add remaining for better SEO.`
-      : `Focus keyword not found in introduction. Add "${params.keyword}" to the first paragraph for better SEO.`,
+      ? `Focus keyword "${params.keyword}" is in the first 100 words word for word.`
+      : missText(introCoverage, params.keyword, 'first 100 words'),
     category: 'seo'
   });
 
-  // 6. Keyword Density (0.5-2.5% optimal) - Enhanced with flexible matching
+  // 6. Keyword use (Speedy): no density push. Present = green; only over-use warns.
   const contentType = params.contentType || 'product';
-  const normalizedDescription = normalizeForMatching(plainText);
-  const normalizedKeywordPhrase = normalizeForMatching(params.keyword);
-  const keywordRegex = new RegExp(normalizedKeywordPhrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-  const keywordOccurrences = normalizedDescription.match(keywordRegex);
-  const keywordCount = keywordOccurrences ? keywordOccurrences.length : 0;
+  const keywordCount = exactPhraseCount(plainText, params.keyword);
   const totalWords = words.length;
   const keywordDensity = totalWords > 0 ? (keywordCount / totalWords) * 100 : 0;
-
-  // Collection descriptions are short (~25-40 words), so keyword density is naturally higher
-  const densityLimits = contentType === 'collection'
-    ? { greenMin: 0.5, greenMax: 5.0, orangeMax: 7.0 }
-    : { greenMin: 0.5, greenMax: 2.5, orangeMax: 3.5 };
+  const densityMax = contentType === 'collection' ? 5.0 : 2.5;
 
   checks.push({
     id: 'keyword-density',
-    name: 'Keyword Density',
-    score: keywordDensity >= densityLimits.greenMin && keywordDensity <= densityLimits.greenMax
-      ? 'green'
-      : keywordDensity >= 0.3 && keywordDensity < densityLimits.greenMin || keywordDensity > densityLimits.greenMax && keywordDensity <= densityLimits.orangeMax
-      ? 'orange'
-      : 'red',
-    text: keywordDensity >= densityLimits.greenMin && keywordDensity <= densityLimits.greenMax
-      ? `Perfect! Keyword density is ${keywordDensity.toFixed(1)}% (${keywordCount} times in ${totalWords} words).`
-      : keywordDensity < densityLimits.greenMin
-      ? `Keyword density is ${keywordDensity.toFixed(1)}%. Use "${params.keyword}" ${Math.ceil((densityLimits.greenMin * totalWords / 100) - keywordCount)} more times.`
-      : `Keyword density is ${keywordDensity.toFixed(1)}%. Remove ${Math.floor(keywordCount - (densityLimits.greenMax * totalWords / 100))} instances to avoid over-optimization.`,
+    name: 'Keyword Use',
+    score: keywordCount === 0 ? 'red' : keywordDensity > densityMax ? 'orange' : 'green',
+    text: keywordCount === 0
+      ? `Focus keyword "${params.keyword}" is not in the description word for word.`
+      : keywordDensity > densityMax
+      ? `"${params.keyword}" is used ${keywordCount} times in ${totalWords} words (${keywordDensity.toFixed(1)}%). That reads as stuffing; use it less.`
+      : `"${params.keyword}" is used ${keywordCount} time${keywordCount === 1 ? '' : 's'} in ${totalWords} words.`,
     category: 'seo'
   });
 
   // 7. Content Length (content-type-aware thresholds)
+  // Products: no word minimum (Speedy) - a short true description beats padding.
   const lengthThresholds = contentType === 'collection'
     ? { green: 25, orange: 15, label: 'collection pages' }
-    : { green: 300, orange: 150, label: 'product pages' };
+    : { green: 1, orange: 1, label: 'product pages' };
 
   checks.push({
     id: 'content-length',
     name: 'Content Length',
     score: totalWords >= lengthThresholds.green ? 'green' : totalWords >= lengthThresholds.orange ? 'orange' : 'red',
-    text: totalWords >= lengthThresholds.green
+    text: contentType !== 'collection'
+      ? (totalWords > 0 ? `Content is ${totalWords} words. No minimum: write what the facts support.` : `No description.`)
+      : totalWords >= lengthThresholds.green
       ? `Excellent! Content is ${totalWords} words (${lengthThresholds.green}+ recommended for ${lengthThresholds.label}).`
       : totalWords >= lengthThresholds.orange
       ? `Content is ${totalWords} words. Add ${lengthThresholds.green - totalWords} more for better SEO depth.`
@@ -265,14 +242,14 @@ export async function analyzeContent(params: AnalyzeContentParams): Promise<Yoas
 
   // 8. Keyword in URL Slug (if provided)
   if (params.slug) {
-    const keywordInSlug = params.slug.toLowerCase().includes(params.keyword.toLowerCase().replace(/\s+/g, '-'));
+    const keywordInSlug = containsExactPhrase(params.slug.replace(/[-_]+/g, ' '), params.keyword);
     checks.push({
       id: 'keyword-in-slug',
       name: 'Keyword in URL',
       score: keywordInSlug ? 'green' : 'orange',
       text: keywordInSlug
-        ? `Great! Focus keyword appears in the URL slug.`
-        : `Consider including "${params.keyword.replace(/\s+/g, '-')}" in the URL for better SEO.`,
+        ? `Focus keyword "${params.keyword}" is in the URL handle word for word.`
+        : `The URL handle does not contain "${params.keyword.replace(/\s+/g, '-')}" word for word. (A live product's handle is never renamed.)`,
       category: 'seo'
     });
   }
