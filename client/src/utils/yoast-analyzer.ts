@@ -1,10 +1,12 @@
 /**
- * YoastSEO Content Analyzer
+ * SEO checks (the "SEO checks" panel on Product Edit, Content Studio and
+ * Collection Edit).
  *
- * Analyzes product content for SEO compliance using Yoast SEO best practices.
- * Provides red/orange/green traffic light scoring for titles, descriptions, keywords, etc.
- *
- * Enhanced with case-insensitive and word-form flexible matching (like Yoast Premium)
+ * Our own code: it does NOT use Yoast's package or Yoast's assessments
+ * (Willabor, 2026-12-09: renamed from "Yoast SEO"). Red / orange / green per
+ * check, following the house rules: the focus keyword word for word, no word
+ * minimum, no density push, meta description max SEO_DESCRIPTION_MAX.
+ * The file and type names still say "yoast" so the change stays small.
  */
 
 import { containsExactPhrase, normalizeForMatch } from "@shared/title-rules";
@@ -91,7 +93,7 @@ export interface AnalyzeContentParams {
 
 /**
  * Strip HTML tags from text (for word counts and text analysis)
- * Like the real Yoast SEO.js, we accept HTML but parse it for text analysis
+ * Accepts HTML; tags are removed and entities decoded for the text checks
  */
 function stripHtml(html: string): string {
   return html
@@ -104,8 +106,8 @@ function stripHtml(html: string): string {
 }
 
 /**
- * Analyzes product content and returns Yoast-style SEO scoring
- * Following real Yoast SEO behavior: accepts HTML, parses for structure detection
+ * Runs the SEO checks on a product's (or collection's) content.
+ * Accepts HTML; lists are detected from the markup.
  */
 export async function analyzeContent(params: AnalyzeContentParams): Promise<YoastAnalysisResult> {
   const checks: YoastCheck[] = [];

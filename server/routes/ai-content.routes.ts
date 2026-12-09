@@ -4,7 +4,6 @@ import { safeErrorMessage } from "../utils/safe-error.js";
 import * as geminiService from "../services/gemini-content.service.js";
 import * as googleTrendsService from "../services/google-trends.service.js";
 import * as googleAdsService from "../services/google-ads-keyword.service.js";
-import * as yoastAnalysisService from "../services/yoast-analysis.service.js";
 import * as bulletPointGenerator from "../services/bullet-point-generator.service.js";
 import { geminiModel } from "../services/ai/gemini-model.js";
 import { callBackupText, callBackupVision, isGeminiQuotaError, verifyBackup } from "../utils/ai-backup.js";
@@ -643,23 +642,6 @@ Return ONLY the alt text, nothing else. Make it descriptive and include the prod
       }
 
       res.status(500).json({ message: safeErrorMessage(error, 'Failed to generate bullet points') });
-    }
-  });
-
-  // Analyze content with Yoast SEO
-  app.post("/api/ai/analyze-content", requireAuth, requireRole(["SuperAdmin", "WarehouseManager", "Editor"]), async (req: Request, res: Response) => {
-    try {
-      const { html, keyword, title, metaDescription } = req.body;
-
-      if (!html || !keyword) {
-        return res.status(400).json({ message: 'HTML content and keyword are required' });
-      }
-
-      const analysis = await yoastAnalysisService.analyzeContent(html, keyword, title || '', metaDescription || '');
-      res.json(analysis);
-    } catch (error: any) {
-      console.error('Error analyzing content:', error);
-      res.status(500).json({ message: safeErrorMessage(error, 'Failed to analyze content') });
     }
   });
 

@@ -203,7 +203,7 @@ export default function ContentStudio() {
   return (
     <MainLayout
       title="Content Studio"
-      subtitle="AI-powered SEO content generation with Yoast scoring"
+      subtitle="AI-powered SEO content generation with SEO checks"
       actions={
         view === 'products' && (
           <Button variant="outline" onClick={resetToUpload}>
@@ -1714,7 +1714,7 @@ interface AIGeneratorPanelProps {
   selectedVendor: string;
   vendorId: string | null; // Vendor ID for size chart lookup
   editedDescription: string;
-  focusKeyword: string; // SEO focus keyword for Yoast
+  focusKeyword: string; // SEO focus keyword (exact phrase)
   setFocusKeyword: (keyword: string) => void; // Allow editing focus keyword
   // Title variation state (Phase 2)
   titleVariations: string[];
@@ -2025,7 +2025,7 @@ function AIGeneratorPanel({
           keyFeatures: product.features,
           vendorDescription: product.description, // Full vendor description for context
           selectedTitle: generatedTitle, // Phase 4: Include selected SEO title
-          targetKeyword: focusKeyword, // Include focus keyword for Yoast SEO
+          targetKeyword: focusKeyword, // the focus keyword, word for word
           googleCategory: googleCategory, // Include full category object (with gender)
           productType: product.productType || product.category || null, // gender source (never a Unisex default)
         }),
@@ -2207,9 +2207,9 @@ function AIGeneratorPanel({
                     <li><strong>Image Alt Text</strong> - For accessibility and SEO</li>
                     <li><strong>Product Title</strong> - In the actual product name</li>
                   </ol>
-                  <p className="font-semibold">Yoast SEO Analysis:</p>
+                  <p className="font-semibold">SEO checks:</p>
                   <p>
-                    Yoast SEO checks if your focus keyword appears in all these critical locations. The more places it appears correctly, the better your Google ranking potential.
+                    The SEO checks look for your focus keyword, word for word, in all these locations. The more places it appears correctly, the better your Google ranking potential.
                   </p>
                   <p className="font-semibold">Examples:</p>
                   <ul className="list-disc list-inside space-y-1 ml-2">
@@ -2233,7 +2233,7 @@ function AIGeneratorPanel({
             className="text-sm"
           />
           <p className="text-xs text-muted-foreground">
-            This keyword will be analyzed by Yoast SEO in the right panel
+            This keyword is checked in the SEO checks panel on the right
           </p>
         </div>
 
@@ -2936,9 +2936,9 @@ function AIGeneratorPanel({
                             {SEO_DESCRIPTION_MAX} is our house cap. Google cuts by pixel width, not by a character count, so this is not a Google rule.
                           </p>
 
-                          <p className="font-semibold">What MUST Be Included (Yoast Requirements):</p>
+                          <p className="font-semibold">What MUST Be Included:</p>
                           <ol className="list-decimal list-inside space-y-1 ml-2">
-                            <li><strong>Focus Keyword</strong> - MUST appear in the FIRST SENTENCE (Yoast checks this!)</li>
+                            <li><strong>Focus Keyword</strong> - MUST appear in the FIRST SENTENCE (the SEO checks look for this)</li>
                             <li><strong>Product Name or Brand</strong> - In the first 10 words</li>
                             <li><strong>One Main Benefit</strong> - What makes this product special?</li>
                             <li><strong>One Call-to-Action</strong> - "Shop now", "Buy today", "Get yours", "Discover", etc.</li>
@@ -2954,19 +2954,19 @@ function AIGeneratorPanel({
                           <p className="font-semibold">Why It Matters:</p>
                           <ul className="list-disc list-inside space-y-1 ml-2">
                             <li><strong>Click-Through Rate:</strong> A compelling meta description increases clicks by 5-10%</li>
-                            <li><strong>Yoast SEO Score:</strong> Missing focus keyword = Red flag</li>
+                            <li><strong>SEO checks:</strong> Missing focus keyword = Red flag</li>
                             <li><strong>Search Intent:</strong> Tells users if this page matches what they're looking for</li>
                           </ul>
 
                           <p className="text-red-600 font-semibold">❌ Critical Error:</p>
                           <p className="text-xs ml-4">
-                            If your focus keyword does NOT appear in the meta description, Yoast will show a RED flag for "Keyword in Meta Description" and your SEO score will drop significantly.
+                            If your focus keyword does NOT appear in the meta description, the SEO checks show a RED flag for "Keyword in Meta Description" and your SEO score will drop significantly.
                           </p>
 
                           <p className="text-orange-500 font-semibold">⚠️ Common Mistakes:</p>
                           <ul className="list-disc list-inside space-y-1 ml-2 text-xs">
                             <li>Exceeding 150 characters (gets cut off with "...")</li>
-                            <li>NOT including the focus keyword (Yoast red flag)</li>
+                            <li>NOT including the focus keyword (red in the SEO checks)</li>
                             <li>Using ALL CAPS or keyword stuffing</li>
                             <li>No call-to-action (lower click-through rate)</li>
                             <li>Using Title Case for every word (use sentence case)</li>
@@ -3100,7 +3100,7 @@ function AIGeneratorPanel({
   );
 }
 
-// SEO Analysis Panel (Right) - Full Yoast Integration
+// SEO checks panel (right) - our own checks (client/src/utils/yoast-analyzer.ts), not Yoast code
 interface SEOAnalysisPanelProps {
   product: ParsedProduct;
   title: string;
@@ -3131,7 +3131,7 @@ function SEOAnalysisPanel({ product, title, description, metaDescription, keywor
     return (
       <Card>
         <CardHeader>
-          <CardTitle className="text-lg">Yoast SEO Analysis</CardTitle>
+          <CardTitle className="text-lg">SEO checks</CardTitle>
           <CardDescription>Real-time SEO scoring</CardDescription>
         </CardHeader>
         <CardContent>
@@ -3143,7 +3143,7 @@ function SEOAnalysisPanel({ product, title, description, metaDescription, keywor
               Generate content to see SEO analysis
             </p>
             <p className="text-xs text-muted-foreground mt-2">
-              Real-time Yoast scoring with traffic lights
+              Our own checks, red / orange / green
             </p>
           </div>
         </CardContent>
@@ -3156,7 +3156,7 @@ function SEOAnalysisPanel({ product, title, description, metaDescription, keywor
     return (
       <Card>
         <CardHeader>
-          <CardTitle className="text-lg">Yoast SEO Analysis</CardTitle>
+          <CardTitle className="text-lg">SEO checks</CardTitle>
           <CardDescription>Analyzing content...</CardDescription>
         </CardHeader>
         <CardContent>
@@ -3206,7 +3206,7 @@ function SEOAnalysisPanel({ product, title, description, metaDescription, keywor
       <CardHeader>
         <div className="flex items-center justify-between">
           <div>
-            <CardTitle className="text-lg">Yoast SEO Analysis</CardTitle>
+            <CardTitle className="text-lg">SEO checks</CardTitle>
             <CardDescription>Real-time SEO scoring</CardDescription>
           </div>
           <Button

@@ -1478,7 +1478,7 @@ export default function CollectionEditPage() {
 
 /**
  * Collapsible SEO Card Component
- * Focus keyword, meta title/description with counters, SERP preview, Yoast scoring
+ * Focus keyword, meta title/description with counters, SERP preview, SEO checks
  */
 interface CollectionSEOCardProps {
   title: string;

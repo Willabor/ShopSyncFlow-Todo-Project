@@ -292,7 +292,7 @@ export default function ProductEditPage() {
   // Watch all form values for reactive rendering
   const formData = form.watch();
 
-  // Yoast SEO Analysis
+  // SEO checks (our own analyzer, not Yoast code)
   const { analyze, analyzing: analyzingYoast, result: yoastResult } = useYoastAnalysis();
   const [seoOpen, setSeoOpen] = useState(true);
   const [readabilityOpen, setReadabilityOpen] = useState(true);
@@ -352,7 +352,7 @@ export default function ProductEditPage() {
     }
   }, [productCollections]);
 
-  // Auto-analyze content for Yoast SEO when relevant fields change
+  // Re-run the SEO checks when relevant fields change
   useEffect(() => {
     // Only analyze if we have minimum content
     const hasMinimumContent = formData.title || formData.description;
@@ -1935,11 +1935,11 @@ export default function ProductEditPage() {
                 </CardContent>
               </Card>
 
-              {/* Yoast SEO Panel */}
+              {/* SEO checks panel */}
               <Card>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
-                    Yoast SEO
+                    SEO checks
                     {analyzingYoast && <Loader2 className="h-4 w-4 animate-spin" />}
                   </CardTitle>
                   <CardDescription>Real-time SEO analysis and optimization</CardDescription>
