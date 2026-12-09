@@ -21,7 +21,7 @@ import { useYoastAnalysis } from "@/hooks/useYoastAnalysis";
 import { KeywordResearchPanel } from "@/components/keyword-research-panel";
 import { GoogleCategoryModal, type GoogleCategory } from "@/components/google-category-modal";
 import { nextMetaDescription } from "@/lib/meta-description";
-import { shopifyCategoryFieldsFrom, ourCategoryForSave, statusFieldsForSave, metadataForUpdate } from "@/lib/category-fields";
+import { shopifyCategoryFieldsFrom, ourCategoryForSave, statusFieldsForSave, metadataForUpdate, seoFieldsForSave } from "@/lib/category-fields";
 import { VendorSelect } from "@/components/vendor-select";
 import { BrandWebsiteModal } from "@/components/brand-website-modal";
 import { EnrichedDataDisplay } from "@/components/enriched-data-display";
@@ -397,6 +397,12 @@ function ProductEditor({ product, originalProductId, manualSourceData }: { produ
   const [metaDescription, setMetaDescription] = useState<string>("");
   const [generatedMeta, setGeneratedMeta] = useState<{ metaTitle: string; metaDescription: string } | null>(null);
   const [focusKeyword, setFocusKeyword] = useState<string>(`${product.vendor} ${product.productName}`);
+  // true once the user typed or picked a keyword (the starting "<vendor> <name>" is not a choice)
+  const focusKeywordSetByUser = React.useRef(false);
+  const setFocusKeywordByUser = (k: string) => {
+    focusKeywordSetByUser.current = true;
+    setFocusKeyword(k);
+  };
   const [googleCategory, setGoogleCategory] = useState<GoogleCategory | null>(null);
 
   // Pre-fill Shopify Category from product edit (must be after setGoogleCategory is defined)
@@ -485,10 +491,13 @@ function ProductEditor({ product, originalProductId, manualSourceData }: { produ
       // saved status / publish status (a product linked to Shopify stayed "published").
       ...statusFieldsForSave(!!originalProductId),
 
-      // SEO fields
-      metaTitle: selectedMetaTitle || null,
-      metaDescription: metaDescription || null,
-      focusKeyword: focusKeyword || null,
+      // SEO fields: on an update only what was set in this session (keeps saved values)
+      ...seoFieldsForSave(!!originalProductId, {
+        metaTitle: selectedMetaTitle,
+        metaDescription,
+        focusKeyword,
+        focusKeywordSetByUser: focusKeywordSetByUser.current,
+      }),
       googleCategory: googleCategory ? {
         id: googleCategory.id,
         name: googleCategory.name,
@@ -646,8 +655,10 @@ function ProductEditor({ product, originalProductId, manualSourceData }: { produ
       }
 
       // F2: keep the saved metadata (per-image alt text included); the order-file keys go on top
-      const imagesAfterSave: string[] = keepOriginalImages
-        ? (Array.isArray(comparisonData.current?.images) ? comparisonData.current.images : [])
+      // Keep original images: the images do not change, so every saved alt stays (null).
+      // (comparisonData.current.images can be empty when the images are only in the media table.)
+      const imagesAfterSave: string[] | null = keepOriginalImages
+        ? null
         : (Array.isArray(updateData.images) ? updateData.images : []);
       updateData.metadata = metadataForUpdate(comparisonData.current?.metadata, comparisonData.new.metadata ?? {}, imagesAfterSave);
 
@@ -826,7 +837,7 @@ function ProductEditor({ product, originalProductId, manualSourceData }: { produ
           description={product.description}
           material={(product as any).material || ''}
           color={product.color}
-          onSelectKeyword={setFocusKeyword}
+          onSelectKeyword={setFocusKeywordByUser}
         />
       </div>
 
@@ -862,7 +873,7 @@ function ProductEditor({ product, originalProductId, manualSourceData }: { produ
             vendorId={currentVendor?.id || null}
             editedDescription={editedDescription}
             focusKeyword={focusKeyword}
-            setFocusKeyword={setFocusKeyword}
+            setFocusKeyword={setFocusKeywordByUser}
             titleVariations={titleVariations}
             selectedTitleIndex={selectedTitleIndex}
             showTitleSelector={showTitleSelector}
