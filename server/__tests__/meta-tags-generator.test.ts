@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import {
   generateMetaTagsWithRules, buildMetaPrompt, parseMetaResponse, cutAtWord, titleCaseKeepCodes,
+  checkMetaTitle, checkMetaDescription,
 } from "../services/meta-tags-generator";
 import { checkSeoField } from "@shared/seo-gate";
 
@@ -10,21 +11,22 @@ const req = {
   brand: "Smoke Rise",
   color: "Violet",
   category: "T-Shirts",
-  targetKeyword: "Smoke Rise Speedway Tee",
+  targetKeyword: "Speedway SS Tee",
   vendorDescription: "A slim fit short sleeve tee with a speedway graphic.",
 };
 
 const reply = (titles: string[], description?: string) =>
   titles.map((t, i) => `META_TITLE_${i + 1}: ${t}`).join("\n") + (description ? `\nMETA_DESCRIPTION: ${description}` : "");
 
+// Passing meta titles follow the product-title rules: exact focus keyword, brand first, "- Color" last.
 const good = [
   "Smoke Rise Men Speedway SS Tee - Slim Fit - Violet",
   "Smoke Rise Speedway SS Tee with Graphic - Violet",
-  "Smoke Rise Men Speedway SS Graphic Tee in Violet",
-  "Smoke Rise Speedway Short Sleeve Tee - Violet",
-  "Smoke Rise Men Speedway Slim Fit SS Tee - Violet",
+  "Smoke Rise Men's Speedway SS Tee - Graphic - Violet",
+  "Smoke Rise Speedway SS Tee - Short Sleeve - Violet",
+  "Smoke Rise Men Speedway SS Tee - Violet",
 ];
-const goodDescription = "The Smoke Rise Speedway Tee is a slim fit short sleeve tee in violet with a speedway graphic on the front.";
+const goodDescription = "The Smoke Rise Speedway SS Tee is a slim fit short sleeve tee in violet with a speedway graphic on the front.";
 
 describe("meta tags generator (D1)", () => {
   it("accepts only values that pass the SEO gate, and regenerates with the reasons", async () => {
@@ -56,13 +58,11 @@ describe("meta tags generator (D1)", () => {
     expect(out.metaTitles.some((t) => t.startsWith("Smoke Rise Men Speedway Short Sleeve Graphic"))).toBe(false);
   });
 
-  it("only as a last resort, cuts a too-long title at the last whole word, with a warning", async () => {
-    const tooLong = "Smoke Rise Men Speedway Short Sleeve Graphic Tee - Slim Fit - Violet";
+  it("a cut that would lose the color (or keyword) is NOT used: it fails instead (Speedy, 16:47Z)", async () => {
+    const tooLong = "Smoke Rise Men Speedway SS Tee Short Sleeve Graphic - Slim Fit - Violet";
     const complete = vi.fn().mockResolvedValue(reply([tooLong], goodDescription));
-    const out = await generateMetaTagsWithRules(req, complete);
+    await expect(generateMetaTagsWithRules(req, complete)).rejects.toThrow(/could not write a meta title/);
     expect(complete).toHaveBeenCalledTimes(3);
-    expect(out.metaTitles).toEqual(["Smoke Rise Men Speedway Short Sleeve Graphic Tee - Slim Fit"]);
-    expect(out.warnings[0]).toMatch(/shortened at the last whole word/);
   });
 
   it("fails clearly when no title can meet the rules", async () => {
@@ -103,5 +103,52 @@ describe("helpers", () => {
   it("parseMetaResponse reads titles and description, stripping quotes", () => {
     expect(parseMetaResponse(`META_TITLE_1: "A Title"\nMETA_TITLE_2: B Title\nMETA_DESCRIPTION: The text.`))
       .toEqual({ titles: ["A Title", "B Title"], description: "The text." });
+  });
+});
+
+describe("meta titles under the title rules (Speedy's 16:47Z meta report)", () => {
+  const thrds = {
+    productName: "Boys Stacked Ripped Jeans",
+    selectedTitle: "Thrds Boys Ripped Stacked Jeans - Flare Fit - Black",
+    brand: "Thrds",
+    color: "Black",
+    category: "Jeans",
+    targetKeyword: "stacked jeans",
+    productType: "Boys-Bottoms-Jeans",
+    googleCategory: { name: "Boys Clothing", gender: "Kids" },
+  };
+  // The live 807d789 output (the 4 cut ones as Speedy saw them).
+  const live = [
+    "Thrds Unisex Boys Stacked Ripped Jeans - Modern Fit - Black",
+    "Thrds Unisex Boys Stacked Ripped Jeans - Durable Denim - Bla",
+    "Thrds Unisex Boys Stacked Ripped Jeans - Everyday Style - Bl",
+    "Thrds Unisex Boys Stacked Ripped Jeans - Ultimate Comfort -",
+    "Thrds Unisex Boys Stacked Ripped Jeans - Signature Look - Bl",
+  ];
+
+  it.each(live)("live title FAILS: %s", (t) => {
+    const codes = checkMetaTitle(t, thrds);
+    expect(codes).toContain("keyword:'stacked jeans' missing");
+    expect(codes).toContain("gender:'unisex'");
+  });
+
+  it("Willabor's title passes as a meta title", () => {
+    expect(checkMetaTitle("Thrds Boys Ripped Stacked Jeans - Flare Fit - Black", thrds)).toEqual([]);
+  });
+
+  it("the prompt: gender Boys (not Kids/Unisex), exact keyword, color last", () => {
+    const p = buildMetaPrompt(thrds, 5, true, []);
+    expect(p).toContain("- Gender: Boys");
+    expect(p).not.toMatch(/Gender: (Kids|Unisex)/);
+    expect(p).toContain('MUST contain the exact phrase "stacked jeans" word for word');
+    expect(p).toContain('End with the color written exactly as "- Black"');
+    expect(p).toContain('Include the exact phrase "stacked jeans" in the first sentence');
+  });
+
+  it("the meta description must contain the exact keyword", () => {
+    expect(checkMetaDescription("Thrds boys jeans with a stacked hem and ripped knees in black.", thrds)).toContain(
+      "keyword:'stacked jeans' missing"
+    );
+    expect(checkMetaDescription("Thrds stacked jeans for boys with ripped knees in black.", thrds)).toEqual([]);
   });
 });

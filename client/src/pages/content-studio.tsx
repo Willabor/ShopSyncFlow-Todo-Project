@@ -32,6 +32,9 @@ import { ProductMatchSelector } from "@/components/ProductMatchSelector";
 import { ComparisonCard } from "@/components/ComparisonCard";
 import type { ProductMatch } from "@/hooks/use-product-enrichment";
 import { TITLE_FORMAT, describeTitleProblem } from "@shared/title-rules";
+
+/** Titles and meta titles: green from 30 to 60 (Speedy) - the scale must not reward padding. */
+const TITLE_MIN_GREEN = 30;
 import { describeDescriptionProblem } from "@shared/description-rules";
 
 export default function ContentStudio() {
@@ -1821,6 +1824,10 @@ function AIGeneratorPanel({
   const [isEditingTitle, setIsEditingTitle] = React.useState(false);
   const [editedTitleValue, setEditedTitleValue] = React.useState('');
 
+  // Meta description editing state (it had Copy only)
+  const [isEditingMetaDesc, setIsEditingMetaDesc] = React.useState(false);
+  const [editedMetaDescValue, setEditedMetaDescValue] = React.useState('');
+
   // Meta title editing state
   const [isEditingMetaTitle, setIsEditingMetaTitle] = React.useState(false);
   const [editedMetaTitleValue, setEditedMetaTitleValue] = React.useState('');
@@ -2040,6 +2047,7 @@ function AIGeneratorPanel({
           selectedTitle: generatedTitle, // Phase 4: Include selected SEO title
           targetKeyword: focusKeyword, // Include focus keyword for Yoast SEO
           googleCategory: googleCategory, // Include full category object (with gender)
+          productType: product.productType || product.category || null, // gender source (never a Unisex default)
         }),
       });
 
@@ -2382,8 +2390,8 @@ function AIGeneratorPanel({
               {/* Character Counter - Always Active */}
               <CharacterCounter
                 current={isEditingTitle ? editedTitleValue.length : generatedTitle.length}
-                min={55}
-                max={60}
+                min={TITLE_MIN_GREEN}
+                max={TITLE_FORMAT.maxChars}
                 label="Title"
               />
 
@@ -2804,8 +2812,8 @@ function AIGeneratorPanel({
                               <p className="text-sm">{title}</p>
                               <CharacterCounter
                                 current={title.length}
-                                min={50}
-                                max={60}
+                                min={TITLE_MIN_GREEN}
+                                max={TITLE_FORMAT.maxChars}
                               />
                             </div>
                           </label>
@@ -2847,8 +2855,8 @@ function AIGeneratorPanel({
                       {/* Character Counter - Always Active */}
                       <CharacterCounter
                         current={isEditingMetaTitle ? editedMetaTitleValue.length : selectedMetaTitle.length}
-                        min={50}
-                        max={60}
+                        min={TITLE_MIN_GREEN}
+                        max={TITLE_FORMAT.maxChars}
                         label="Meta Title"
                       />
 
@@ -2983,10 +2991,44 @@ function AIGeneratorPanel({
                     />
                   </div>
                   <Textarea
-                    value={generatedMeta.metaDescription}
-                    readOnly
+                    value={isEditingMetaDesc ? editedMetaDescValue : generatedMeta.metaDescription}
+                    readOnly={!isEditingMetaDesc}
+                    onChange={(e) => setEditedMetaDescValue(e.target.value)}
                     className="pr-12 min-h-[70px]"
+                    data-testid="meta-description-input"
                   />
+                  <div className="flex gap-2 mt-1">
+                    {isEditingMetaDesc ? (
+                      <>
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            const v = editedMetaDescValue.trim();
+                            setMetaDescription(v);
+                            setGeneratedMeta({ ...generatedMeta, metaDescription: v });
+                            setIsEditingMetaDesc(false);
+                            toast({ title: "Meta Description Saved" });
+                          }}
+                        >
+                          Save
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => setIsEditingMetaDesc(false)}>
+                          Cancel
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setEditedMetaDescValue(generatedMeta.metaDescription);
+                          setIsEditingMetaDesc(true);
+                        }}
+                      >
+                        Edit
+                      </Button>
+                    )}
+                  </div>
                   <Button
                   size="icon"
                   variant="ghost"
@@ -2997,7 +3039,7 @@ function AIGeneratorPanel({
                 </Button>
               </div>
               <CharacterCounter
-                current={generatedMeta.metaDescription.length}
+                current={isEditingMetaDesc ? editedMetaDescValue.length : generatedMeta.metaDescription.length}
                 min={120}
                 max={156}
                 label="Meta Description"

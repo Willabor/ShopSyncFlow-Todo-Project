@@ -5,12 +5,12 @@
  * Used for SEO optimization to ensure titles, descriptions, and keywords meet best practices.
  *
  * Color Coding Logic:
- * - Characters: Red (< 50 or > max), Orange (50-54), Green (55-60)
+ * - Characters: Red (empty or > max), Orange (< min), Green (min..max)
  * - Keywords: Green (3-5), Orange (6-7), Red (< 3 or > 7)
  *
  * @example
  * // For character counting (titles, descriptions)
- * <CharacterCounter current={56} min={55} max={60} label="Title" />
+ * <CharacterCounter current={51} min={30} max={60} label="Title" />
  *
  * @example
  * // For keyword counting
@@ -53,9 +53,9 @@ export function CharacterCounter({
    * Determines the status (color, icon, message) based on current count
    *
    * For characters (titles/descriptions):
-   * - 🔴 Red: < 50 or > max
-   * - 🟠 Orange: 50-54
-   * - 🟢 Green: 55-60
+   * - 🔴 Red: empty or > max
+   * - 🟠 Orange: < min
+   * - 🟢 Green: min..max
    *
    * For keywords:
    * - 🟢 Green: 3-5 (optimal)
@@ -86,9 +86,8 @@ export function CharacterCounter({
       };
     }
 
-    // Characters: Red (< 50 or > max), Orange (50-54), Green (55-60)
-
-    // Above max = red
+    // Characters (Speedy, 2026-12-09): the scale must not reward padding.
+    // Red: empty or over max. Orange: under min (short - fine if complete). Green: min..max.
     if (current > max) {
       const diff = current - max;
       return {
@@ -98,31 +97,26 @@ export function CharacterCounter({
       };
     }
 
-    // Below 50 = red
-    if (current < 50) {
-      const diff = 50 - current;
+    if (current === 0) {
       return {
         color: 'text-red-600 dark:text-red-400',
         icon: '🔴',
-        message: `Add ${diff} more characters (minimum 50)`,
+        message: 'Empty',
       };
     }
 
-    // 50-54 = orange (needs improvement)
-    if (current >= 50 && current <= 54) {
-      const diff = min - current;
+    if (current < min) {
       return {
         color: 'text-orange-600 dark:text-orange-400',
         icon: '🟠',
-        message: `Add ${diff} more for optimal SEO`,
+        message: `Short (under ${min}) - fine if it is complete; never add filler`,
       };
     }
 
-    // 55-60 = green (perfect!)
     return {
       color: 'text-green-600 dark:text-green-400',
       icon: '🟢',
-      message: 'Perfect length for SEO',
+      message: 'Good length',
     };
   };
 

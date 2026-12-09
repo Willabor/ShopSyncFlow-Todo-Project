@@ -12,6 +12,16 @@
  */
 import { checkSeoField, SEO_DESCRIPTION_MAX, SEO_TITLE_MAX } from "@shared/seo-gate";
 import type { SeoContext } from "@shared/seo-gate";
+import {
+  TITLE_FORMAT,
+  checkProductTitle,
+  containsExactPhrase,
+  divisionLabel,
+  formatTitleColorSuffix,
+  productDivisionFromData,
+  titleDivision,
+  type TitleContext,
+} from "@shared/title-rules";
 
 export type CompleteFn = (prompt: string) => Promise<string>;
 
@@ -30,6 +40,40 @@ export interface MetaTagsRequest {
   targetKeyword?: string;
   gender?: string;
   googleCategory?: { name?: string; gender?: string } | null;
+  /** Our product type ("Boys-Bottoms-Jeans"): the source of the gender word */
+  productType?: string | null;
+}
+
+/** Division for meta: our type/name first, then the title the user chose. Never a default. */
+function metaDivision(req: MetaTagsRequest) {
+  return titleDivision(req) ?? productDivisionFromData(null, req.selectedTitle);
+}
+
+/** Meta titles follow the product-title rules too (Speedy, 16:47Z meta report). */
+function titleContext(req: MetaTagsRequest): TitleContext {
+  return {
+    focusKeyword: req.targetKeyword,
+    brand: req.brand,
+    color: req.color,
+    division: metaDivision(req),
+    productName: req.productName,
+  };
+}
+
+/** Rule codes for one meta title: the SEO gate + the title rules. A missing keyword is a notice, not a per-title fault. */
+export function checkMetaTitle(t: string, req: MetaTagsRequest): string[] {
+  return [
+    ...checkSeoField("title", t, context(req)),
+    ...checkProductTitle(t, titleContext(req)).filter((c) => c !== "keyword:none-set" && !c.startsWith("length:")),
+  ];
+}
+
+/** Rule codes for the meta description: the SEO gate + the exact focus keyword. */
+export function checkMetaDescription(d: string, req: MetaTagsRequest): string[] {
+  const codes = checkSeoField("description", d, context(req));
+  const kw = (req.targetKeyword ?? "").trim();
+  if (kw && !containsExactPhrase(d, kw)) codes.push(`keyword:'${kw}' missing`);
+  return codes;
 }
 
 export interface MetaTagsResult {
@@ -88,8 +132,10 @@ export function buildMetaPrompt(
   const base = titleCaseKeepCodes(req.selectedTitle?.trim() || req.productName);
   const supplier = req.productName && req.selectedTitle && req.productName.trim() !== req.selectedTitle.trim()
     ? `- Supplier name (may contain typos; use it only for meaning, never for spelling): "${req.productName}"\n` : "";
-  const gender = req.googleCategory?.gender || req.gender;
-  const keyword = req.targetKeyword || base;
+  // Gender from OUR data (product type, then name); never a raw "Kids" or a "Unisex" default.
+  const gender = divisionLabel(metaDivision(req));
+  const keyword = (req.targetKeyword || "").trim();
+  const colorSuffix = formatTitleColorSuffix(req.color);
   const lines = [
     `You write SEO meta tags for a product page.`,
     ``,
@@ -97,10 +143,10 @@ export function buildMetaPrompt(
     `- Product title (correct spelling; base every meta title on it): "${base}"`,
     supplier.trimEnd(),
     req.brand ? `- Brand: ${req.brand}` : "",
-    gender ? `- Gender: ${gender}` : "",
-    req.color ? `- Color: ${titleCaseKeepCodes(req.color)}` : "",
+    gender ? `- Gender: ${gender}` : `- Gender: none given - use NO gender word`,
+    colorSuffix ? `- Color: ${titleCaseKeepCodes(colorSuffix.replace(/^ - | \(|\)$/g, "").trim())}` : "",
     req.category ? `- Category: ${req.category}` : "",
-    `- Focus keyword: ${keyword}`,
+    keyword ? `- Focus keyword: "${keyword}"` : `- Focus keyword: none set`,
     req.keyFeatures?.length ? `- Features: ${req.keyFeatures.join("; ")}` : "",
     req.vendorDescription ? `- Vendor description: ${req.vendorDescription.slice(0, 400)}` : "",
     ``,
@@ -109,7 +155,9 @@ export function buildMetaPrompt(
     lines.push(
       `META TITLES: write ${needTitles} different title(s).`,
       `- At most ${SEO_TITLE_MAX} characters each (count every character). 45-${SEO_TITLE_MAX} is ideal, but a shorter correct title is better than filler.`,
-      `- Start with the brand${req.brand ? ` "${req.brand}"` : ""}. Use the product name exactly as in the product title. Put the color near the end.`,
+      `- Order: Brand / Gender / Product / Fit / Color. Start with the brand${req.brand ? ` "${req.brand}"` : ""}.${gender ? ` Use the gender word "${gender}" and no other.` : " No gender word."}`,
+      keyword ? `- Each title MUST contain the exact phrase "${keyword}" word for word, back to back. You may reorder the product name's words so it fits.` : `- Use the product name as in the product title.`,
+      colorSuffix ? `- End with the color written exactly as "${colorSuffix.trim()}".` : ``,
       `- Title Case. Keep model codes and abbreviations exactly as written (e.g. SS, DLXSV, 5950, XL). No words in ALL CAPS for emphasis.`,
       `- Do not add adjectives to fill space ("Modern", "Stylish", "Classic" only if the product data says so).`,
       `- Never end with a cut-off word or a dangling " - ".`,
@@ -120,7 +168,7 @@ export function buildMetaPrompt(
     lines.push(
       `META DESCRIPTION: write 1.`,
       `- At most ${SEO_DESCRIPTION_MAX} characters; 120-155 is ideal.`,
-      `- Sentence case. Include the focus keyword in the first sentence. Name one concrete feature from the product data.`,
+      `- Sentence case. ${keyword ? `Include the exact phrase "${keyword}" in the first sentence. ` : ""}Name one concrete feature from the product data.`,
       ``,
     );
   }
@@ -145,7 +193,6 @@ export function parseMetaResponse(text: string): { titles: string[]; description
 }
 
 export async function generateMetaTagsWithRules(req: MetaTagsRequest, complete: CompleteFn): Promise<MetaTagsResult> {
-  const ctx = context(req);
   const titles: string[] = [];
   let description: string | null = null;
   const warnings: string[] = [];
@@ -161,12 +208,12 @@ export async function generateMetaTagsWithRules(req: MetaTagsRequest, complete: 
     rejected = [];
     for (const t of parsed.titles) {
       if (titles.length >= META_TITLE_COUNT) break;
-      const problems = checkSeoField("title", t, ctx);
+      const problems = checkMetaTitle(t, req);
       if (problems.length === 0) { if (!titles.includes(t)) titles.push(t); }
       else { rejected.push({ text: t, problems }); rejectedTitles.push({ text: t, problems }); }
     }
     if (needDescription && parsed.description) {
-      const problems = checkSeoField("description", parsed.description, ctx);
+      const problems = checkMetaDescription(parsed.description, req);
       if (problems.length === 0) description = parsed.description;
       else { rejected.push({ text: parsed.description, problems }); rejectedDescriptions.push({ text: parsed.description, problems }); }
     }
@@ -178,7 +225,8 @@ export async function generateMetaTagsWithRules(req: MetaTagsRequest, complete: 
     for (const r of list) {
       if (!r.problems.every((p) => p.startsWith("length:"))) continue;
       const cut = cutAtWord(r.text, max);
-      if (cut && checkSeoField(field, cut, ctx).length === 0) return cut;
+      const ok = field === "title" ? checkMetaTitle(cut, req).length === 0 : checkMetaDescription(cut, req).length === 0;
+      if (cut && ok) return cut;
     }
     return null;
   };
