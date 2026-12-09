@@ -8,6 +8,8 @@
  */
 
 import { containsExactPhrase, normalizeForMatch } from "@shared/title-rules";
+import { decodeEntities } from "@shared/html-text";
+import { SEO_DESCRIPTION_MAX } from "@shared/seo-gate";
 
 /**
  * Normalize text for keyword matching (like Google does)
@@ -17,7 +19,7 @@ import { containsExactPhrase, normalizeForMatch } from "@shared/title-rules";
  * - Normalize whitespace
  */
 function normalizeForMatching(text: string): string {
-  return text
+  return decodeEntities(text)
     .toLowerCase()
     .replace(/['`']/g, '') // Remove apostrophes
     .replace(/[^\w\s-]/g, ' ') // Remove special chars except hyphens
@@ -96,6 +98,7 @@ function stripHtml(html: string): string {
     .replace(/<style[^>]*>.*?<\/style>/gi, '') // Remove style tags and content
     .replace(/<script[^>]*>.*?<\/script>/gi, '') // Remove script tags and content
     .replace(/<[^>]+>/g, ' ') // Remove all HTML tags
+    .replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z][a-z0-9]*);/gi, (m) => decodeEntities(m)) // &#39; -> ' (ChatDev)
     .replace(/\s+/g, ' ') // Normalize whitespace
     .trim();
 }
@@ -134,21 +137,21 @@ export async function analyzeContent(params: AnalyzeContentParams): Promise<Yoas
     category: 'seo'
   });
 
-  // 2. Meta Description Length (120-156 chars optimal)
+  // 2. Meta Description Length: 120 to the house cap (160, the same number as the write gate)
   const metaLength = params.metaDescription.length;
   checks.push({
     id: 'meta-length',
     name: 'Meta Description Length',
-    score: metaLength >= 120 && metaLength <= 156
+    score: metaLength >= 120 && metaLength <= SEO_DESCRIPTION_MAX
       ? 'green'
-      : metaLength >= 100 && metaLength < 120 || metaLength > 156 && metaLength <= 170
+      : metaLength >= 100 && metaLength < 120
       ? 'orange'
       : 'red',
-    text: metaLength >= 120 && metaLength <= 156
-      ? `Perfect! Meta is ${metaLength} characters (optimal: 120-156).`
+    text: metaLength >= 120 && metaLength <= SEO_DESCRIPTION_MAX
+      ? `Good: meta is ${metaLength} characters (120-${SEO_DESCRIPTION_MAX}).`
       : metaLength < 120
       ? `Meta is ${metaLength} characters. Add ${120 - metaLength} more for better CTR.`
-      : `Meta is ${metaLength} characters. Remove ${metaLength - 156} to avoid truncation.`,
+      : `Meta is ${metaLength} characters. Remove ${metaLength - SEO_DESCRIPTION_MAX}: ${SEO_DESCRIPTION_MAX} is the house cap (it is not saved to Shopify above that).`,
     category: 'seo'
   });
 

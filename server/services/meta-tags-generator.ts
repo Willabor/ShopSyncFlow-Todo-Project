@@ -167,7 +167,7 @@ export function buildMetaPrompt(
   if (needDescription) {
     lines.push(
       `META DESCRIPTION: write 1.`,
-      `- At most ${SEO_DESCRIPTION_MAX} characters; 120-155 is ideal.`,
+      `- At most ${SEO_DESCRIPTION_MAX} characters; 120-${SEO_DESCRIPTION_MAX} is the target.`,
       `- Sentence case. ${keyword ? `Include the exact phrase "${keyword}" in the first sentence. ` : ""}Name one concrete feature from the product data.`,
       ``,
     );

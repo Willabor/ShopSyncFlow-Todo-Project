@@ -1,3 +1,4 @@
+import { decodeEntities } from "./html-text";
 /**
  * Product title rules (THRDS walkthrough, 2026-12-09, Willabor #32909:
  * "the focus keyword should be exactly as it is in the generation").
@@ -43,7 +44,7 @@ const DIVISION_LABEL: Record<Division, string> = {
 };
 
 export function normalizeForMatch(s: string): string {
-  return s
+  return decodeEntities(s)
     .toLowerCase()
     .replace(/['’]/g, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ")

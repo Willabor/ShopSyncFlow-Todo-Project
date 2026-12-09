@@ -52,3 +52,10 @@ describe("no word minimum, no density push (products)", () => {
     expect((await check("content-length", { contentType: "collection" })).score).not.toBe("green");
   });
 });
+
+describe("entities (ChatDev should-fix)", () => {
+  it("'men&#39;s jeans' in the description counts as the keyword", async () => {
+    const r = await analyzeContent({ ...base, keyword: "men's jeans", description: "<p>Our men&#39;s jeans are black.</p>" });
+    expect(r.checks.find(c => c.id === "keyword-in-intro")!.score).toBe("green");
+  });
+});

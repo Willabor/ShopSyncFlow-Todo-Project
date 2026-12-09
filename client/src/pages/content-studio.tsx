@@ -37,6 +37,7 @@ import { TITLE_FORMAT, describeTitleProblem } from "@shared/title-rules";
 /** Titles and meta titles: green from 30 to 60 (Speedy) - the scale must not reward padding. */
 const TITLE_MIN_GREEN = 30;
 import { describeDescriptionProblem } from "@shared/description-rules";
+import { SEO_DESCRIPTION_MAX } from "@shared/seo-gate";
 
 export default function ContentStudio() {
   const { user } = useAuth();
@@ -2972,9 +2973,9 @@ function AIGeneratorPanel({
                             <li><strong>Social Media Shares</strong> - When the page is shared (if no specific social meta tags)</li>
                           </ul>
 
-                          <p className="font-semibold text-green-600">✅ Optimal Length: 130-150 characters</p>
+                          <p className="font-semibold text-green-600">✅ Length: 120-{SEO_DESCRIPTION_MAX} characters</p>
                           <p className="text-xs ml-4">
-                            Google displays approximately 130-150 characters (155 max). Keep it under 145 characters to avoid truncation.
+                            {SEO_DESCRIPTION_MAX} is our house cap. Google cuts by pixel width, not by a character count, so this is not a Google rule.
                           </p>
 
                           <p className="font-semibold">What MUST Be Included (Yoast Requirements):</p>
@@ -3073,7 +3074,7 @@ function AIGeneratorPanel({
               <CharacterCounter
                 current={isEditingMetaDesc ? editedMetaDescValue.length : generatedMeta.metaDescription.length}
                 min={120}
-                max={156}
+                max={SEO_DESCRIPTION_MAX}
                 label="Meta Description"
               />
             </div>

@@ -5,6 +5,7 @@
  *
  * Plain, erasable TypeScript (no enums), usable from client and server.
  */
+import { htmlToCheckText } from "./html-text";
 import { containsExactPhrase, normalizeForMatch } from "./title-rules";
 
 /** OFF until Willabor decides: also show the full (x2) waist/hip next to a flat measurement. */
@@ -188,12 +189,7 @@ export interface DescriptionContext {
 }
 
 function plain(html: string): string {
-  return html
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&[a-z]+;/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  return htmlToCheckText(html);
 }
 
 /** The product name's core words without brand/division/color ("Stacked Ripped Jeans"). */

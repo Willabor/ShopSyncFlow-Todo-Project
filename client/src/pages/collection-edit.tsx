@@ -73,6 +73,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { generateHandle } from "@/lib/handle-utils";
 import { analyzeContent, type YoastAnalysisResult } from "@/utils/yoast-analyzer";
 import type { Collection } from "@shared/schema";
+import { SEO_DESCRIPTION_MAX } from "@shared/seo-gate";
 
 /**
  * Collection Edit Page - Matches Shopify's design exactly
@@ -1622,8 +1623,8 @@ function CollectionSEOCard({
             <div>
               <div className="flex items-center justify-between">
                 <Label htmlFor="metaDesc">Meta Description</Label>
-                <span className={`text-xs ${metaDescLength > 156 ? 'text-red-500 font-medium' : metaDescLength >= 120 ? 'text-green-600' : 'text-muted-foreground'}`}>
-                  {metaDescLength}/156
+                <span className={`text-xs ${metaDescLength > SEO_DESCRIPTION_MAX ? 'text-red-500 font-medium' : metaDescLength >= 120 ? 'text-green-600' : 'text-muted-foreground'}`}>
+                  {metaDescLength}/{SEO_DESCRIPTION_MAX}
                 </span>
               </div>
               <Textarea
@@ -1639,11 +1640,11 @@ function CollectionSEOCard({
                 <div
                   className={`h-1 rounded-full transition-all ${
                     metaDescLength === 0 ? 'bg-gray-300' :
-                    metaDescLength > 156 ? 'bg-red-500' :
+                    metaDescLength > SEO_DESCRIPTION_MAX ? 'bg-red-500' :
                     metaDescLength >= 120 ? 'bg-green-500' :
                     metaDescLength >= 70 ? 'bg-orange-500' : 'bg-red-500'
                   }`}
-                  style={{ width: `${Math.min((metaDescLength / 156) * 100, 100)}%` }}
+                  style={{ width: `${Math.min((metaDescLength / SEO_DESCRIPTION_MAX) * 100, 100)}%` }}
                 />
               </div>
             </div>

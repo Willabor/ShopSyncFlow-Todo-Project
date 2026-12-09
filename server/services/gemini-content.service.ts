@@ -9,6 +9,7 @@ import {
   titleDivision,
 } from '../../shared/title-rules';
 import { generateMetaTagsWithRules, type MetaTagsResult } from './meta-tags-generator';
+import { SEO_DESCRIPTION_MAX } from '../../shared/seo-gate';
 
 /**
  * Validates that a URL is a safe external image URL to prevent SSRF attacks.
@@ -1808,7 +1809,7 @@ META_DESCRIPTION: [meta description here]
 
 === META DESCRIPTION RULES ===
 
-- Length: 120-156 characters exactly (count every character including spaces)
+- Length: 120-${SEO_DESCRIPTION_MAX} characters (count every character including spaces)
 - Include focus keyword "${keyword}" in the first sentence
 - MUST include a CTA verb: "Shop", "Browse", "Discover", "Explore", or "Find"
 - Mention 1 key differentiator (variety, brands, quality, styles)
