@@ -748,47 +748,6 @@ function ProductEditor({ product, originalProductId, manualSourceData }: { produ
     }
   };
 
-  // Handle "Update Existing" action from duplicate dialog
-  const handleDuplicateUpdate = async (existingProductId: string) => {
-    try {
-      if (!pendingProductData) {
-        throw new Error("No product data to update");
-      }
-
-      // Update existing product via PUT
-      const response = await fetch(`/api/products/${existingProductId}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify(pendingProductData)
-      });
-
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.message || "Failed to update product");
-      }
-
-      const updatedProduct = await response.json();
-
-      // Close duplicate dialog
-      setShowDuplicateDialog(false);
-      setDuplicateDetectionResult(null);
-      setPendingProductData(null);
-
-      // Show success message
-      toast({
-        title: "✅ Product Updated",
-        description: `"${updatedProduct.title}" has been updated with new data!`
-      });
-
-    } catch (error: any) {
-      toast({
-        title: "❌ Update Failed",
-        description: error.message || "Failed to update product",
-        variant: "destructive"
-      });
-    }
-  };
 
   // Handle "Create New" action from duplicate dialog
   const handleDuplicateCreateNew = () => {
@@ -1213,7 +1172,6 @@ function ProductEditor({ product, originalProductId, manualSourceData }: { produ
       isOpen={showDuplicateDialog}
       result={duplicateDetectionResult}
       newProductName={generatedTitle}
-      onUpdate={handleDuplicateUpdate}
       onCreateNew={handleDuplicateCreateNew}
       onCancel={handleDuplicateCancel}
     />

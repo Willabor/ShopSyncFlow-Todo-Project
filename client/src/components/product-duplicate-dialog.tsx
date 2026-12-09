@@ -33,7 +33,6 @@ interface ProductDuplicateDialogProps {
   isOpen: boolean;
   result: DuplicateDetectionResult | null;
   newProductName: string;
-  onUpdate: (productId: string) => void;
   onCreateNew: () => void;
   onCancel: () => void;
 }
@@ -42,7 +41,6 @@ export function ProductDuplicateDialog({
   isOpen,
   result,
   newProductName,
-  onUpdate,
   onCreateNew,
   onCancel,
 }: ProductDuplicateDialogProps) {
@@ -202,15 +200,19 @@ export function ProductDuplicateDialog({
             </AlertDialogAction>
           ) : (
             <>
+              {/* "Update Existing" PUT to a route that does not exist (ChatDev note):
+                  it is now a plain link. Nothing is written; to replace the existing
+                  product's content, open it in Content Studio (Replace, with the comparison). */}
               {result.matches.length > 0 && (
                 <AlertDialogAction
                   onClick={(e) => {
                     e.preventDefault();
-                    onUpdate(result.matches[0].id);
+                    window.open(`/products/${result.matches[0].id}/edit`, "_blank", "noopener");
                   }}
                   className="bg-orange-600 hover:bg-orange-700 focus:ring-orange-600"
+                  title="Opens the existing product in a new tab. Nothing is saved."
                 >
-                  Update Existing
+                  Open Existing Product
                 </AlertDialogAction>
               )}
               <AlertDialogAction
