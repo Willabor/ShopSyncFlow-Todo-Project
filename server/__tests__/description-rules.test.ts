@@ -103,6 +103,23 @@ describe("a description written only from our data PASSES", () => {
   });
 });
 
+describe("ChatDev D-R1: the selected title is AI text, not our data", () => {
+  const noDenimData = { ...PARAMS, vendorDescription: "<p>Thrds boys jeans with distressed rips.</p>" };
+  const desc = "<p>The <strong>Thrds Boys Ripped Stacked Denim Jeans - Black</strong> are stacked jeans in cotton denim.</p>";
+
+  it("an invented fact in the title does not make it data for the description", () => {
+    const codes = checkDescription(desc, descriptionContext({ ...noDenimData, selectedTitle: "Thrds Boys Ripped Stacked Denim Jeans - Black" }));
+    expect(codes).toContain("fabric:'cotton' not in our data");
+    expect(codes).toContain("fabric:'denim' not in our data");
+  });
+
+  it("same result with a title without 'Denim'", () => {
+    const codes = checkDescription(desc, descriptionContext({ ...noDenimData, selectedTitle: "Thrds Boys Ripped Stacked Jeans - Black" }));
+    expect(codes).toContain("fabric:'cotton' not in our data");
+    expect(codes).toContain("fabric:'denim' not in our data");
+  });
+});
+
 describe("fit guidance: no source text; flat goes to the table", () => {
   it("the ccd13ba5 text leaves no customer fit sentence, but says flat", () => {
     expect(cleanFitGuidance(CHART_FIT)).toEqual({ fit: "", measuredFlat: true });

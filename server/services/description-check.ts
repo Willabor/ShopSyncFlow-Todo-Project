@@ -9,7 +9,7 @@ export function descriptionDataText(params: any): string {
   const b = params.brandData || {};
   return [
     params.productName,
-    params.selectedTitle,
+    // NOT params.selectedTitle: the title is AI text; a fact in it is not our data (ChatDev D-R1)
     params.category,
     params.productType,
     params.googleCategory?.name,

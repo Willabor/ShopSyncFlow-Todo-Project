@@ -12,7 +12,10 @@
  *  words after singular/brand removal, or the brand word swapped) AND have
  *  identical numbers form a group; ONE member of the group is kept and only
  *  the others are marked "merged-variant" (ChatDev R1, review of 33e23e4).
- *  Different words with equal bucket numbers (210 / 210) are not a merge;
+ *  Different words with equal bucket numbers (210 / 210) are not a merge.
+ *  When the keeper is a Planner idea that is NOT a seed (e.g. "threads stacked
+ *  jeans" over the seed "thrds stacked jeans"), no member of that group stays a
+ *  candidate. That is intended (Gamal's brand-variant rule), not a bug;
  *  and a keyword naming another division (mens on a Boys product) is not used.
  *
  * Pure functions, no API calls - the caller passes the Planner results in.
