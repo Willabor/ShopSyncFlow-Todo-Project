@@ -22,7 +22,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { compareSizes, normalizeSize, normalizeOptionValues } from "../../shared/size-utils";
 import { descriptionMayHaveChart, hasSizeChartBlock, stripSizeChartBlock, SIZE_CHART_NOTICE } from "./size-chart-rules";
-import { buildSeoInput, buildVariantWeight, decideSeoWrite } from "./shopify-publish-mapping";
+import { buildSeoInput, buildVariantWeight, decideSeoWrite, mergeLiveTags } from "./shopify-publish-mapping";
 import { gateSeoWrite } from "@shared/seo-gate";
 import { readImageAlts, altForImage } from "@shared/image-alts";
 
@@ -570,12 +570,20 @@ export class ShopifyPublishService {
       // Size-guide drawer rule: the stale "View Size Chart" block does not go back
       const description = await this.descriptionForShopifyWithNotice(product, product.productType);
 
+      // Tags: Shopify's live list + ours, read right before the PUT (the PUT replaces
+      // the whole list). If it cannot be read, no tags are sent: Shopify keeps its own.
+      const warnings: string[] = [];
+      const liveTags = await this.readLiveTags(product.shopifyProductId);
+      if (liveTags === null) {
+        warnings.push("Tags not updated on Shopify: could not read the current tags. Shopify's tags were kept.");
+      }
+
       const shopifyProduct: ShopifyProductInput = {
         title: product.title,
         body_html: description.html,
         vendor: product.vendor,
         product_type: product.productType || undefined,
-        tags: this.mergeTags(product),
+        tags: liveTags === null ? undefined : mergeLiveTags(liveTags, this.mergeTags(product)),
         status: publishAsActive ? "active" : "draft",
         options: this.buildOptionsFromDatabase(options),
         variants: this.buildVariantsFromDatabase(variants, options),
@@ -624,7 +632,6 @@ export class ShopifyPublishService {
       }
 
       // SEO title/description via the GraphQL seo input (non-blocking, reported as warning)
-      const warnings: string[] = [];
       const seoWarning = await this.syncSeoToShopify(product, shopifyProductId);
       if (seoWarning) warnings.push(seoWarning);
 
@@ -910,6 +917,19 @@ export class ShopifyPublishService {
     } catch (error) {
       console.error("Error saving Shopify variant IDs:", error);
       // Don't fail the entire publish if saving variant IDs fails
+    }
+  }
+
+  /** Shopify's current tags for a product; null when they cannot be read. */
+  private async readLiveTags(shopifyProductId: string): Promise<string[] | null> {
+    const gid = shopifyProductId.startsWith("gid://") ? shopifyProductId : `gid://shopify/Product/${shopifyProductId}`;
+    try {
+      const live = await this.makeGraphQLRequest<{ product: { tags: string[] } | null }>(
+        `query ProductTags($id: ID!) { product(id: $id) { tags } }`, { id: gid });
+      return live?.product && Array.isArray(live.product.tags) ? live.product.tags : null;
+    } catch (error) {
+      console.warn(`[Tags] could not read live tags for ${gid}:`, error instanceof Error ? error.message : error);
+      return null;
     }
   }
 

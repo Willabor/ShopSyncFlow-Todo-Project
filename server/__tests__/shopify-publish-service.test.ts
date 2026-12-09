@@ -31,6 +31,8 @@ let calls: Call[];
 // The product's SEO as Shopify has it now (read before the SEO write; decision B)
 let liveSeo: { title: string | null; description: string | null } | null = { title: null, description: null };
 let liveSeoFails = false;
+// The product's tags as Shopify has them now (read before the PUT); null = read fails
+let liveTags: string[] | null = [];
 
 function installFetch(createdHandle: string) {
   calls = [];
@@ -42,6 +44,10 @@ function installFetch(createdHandle: string) {
     if (url.includes('/graphql.json') && body.query.includes('ProductSeo')) {
       if (liveSeoFails) return { ok: false, status: 503, json: async () => ({}), text: async () => 'Service Unavailable' };
       return json({ data: { product: liveSeo === null ? null : { seo: liveSeo } } });
+    }
+    if (url.includes('/graphql.json') && body.query.includes('ProductTags')) {
+      if (liveTags === null) return { ok: false, status: 503, json: async () => ({}), text: async () => 'Service Unavailable' };
+      return json({ data: { product: { tags: liveTags } } });
     }
     if (url.includes('/graphql.json')) {
       return json({ data: { productUpdate: { product: { id: body.variables.input.id, seo: body.variables.input.seo ?? null, category: null }, userErrors: [] } } });
@@ -79,7 +85,7 @@ describe('ShopifyPublishService', () => {
     storageMock.updateProductVariant.mockResolvedValue({});
     ({ shopifyPublishService: service } = await import('../services/shopify-publish.service'));
   });
-  afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); liveSeo = { title: null, description: null }; liveSeoFails = false; });
+  afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); liveSeo = { title: null, description: null }; liveSeoFails = false; liveTags = []; });
 
   // Decision B: Shopify wins, per field
   const seoWrites = () => calls.filter((c) => c.url.includes('/graphql.json') && c.body.variables?.input?.seo).map((c) => c.body.variables.input.seo);
@@ -163,6 +169,48 @@ describe('ShopifyPublishService', () => {
     installFetch('smoke-rise-men-unbroken-tee-black-1');
     await service.publishProduct({ ...baseProduct, tenantId: 't1' }, false);
     expect(storageMock.updateProduct).toHaveBeenCalledWith('t1', 'p1', { handle: 'smoke-rise-men-unbroken-tee-black-1' });
+  });
+
+  // Speedy, 2026-12-09: the PUT replaces Shopify's whole tag list; our DB copy can be stale
+  describe('tags on update: live Shopify tags are read right before the PUT', () => {
+    const putTags = () => calls.find((c) => c.method === 'PUT' && /\/products\/111\.json/.test(c.url))!.body.product.tags;
+    const tagged = { ...seoProduct, tags: 'Boys, Jeans', generatedKeywords: ['boys-stacked-jeans'] };
+
+    it('a tag added in Shopify after our last sync is kept; ours are added once', async () => {
+      installFetch('x'); liveTags = ['Boys', 'Jeans', 'Holiday-Drop'];
+      await service.updateProduct(tagged, false);
+      expect(putTags()).toBe('Boys, Jeans, Holiday-Drop, boys-stacked-jeans');
+    });
+
+    it('case-insensitive: "jeans" on Shopify and "Jeans" here is one tag', async () => {
+      installFetch('x'); liveTags = ['jeans'];
+      await service.updateProduct(tagged, false);
+      expect(putTags()).toBe('jeans, Boys, boys-stacked-jeans');
+    });
+
+    it('live tags cannot be read -> no tags field in the PUT (Shopify keeps its list) + a warning', async () => {
+      installFetch('x'); liveTags = null;
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const result = await service.updateProduct(tagged, false);
+      const put = calls.find((c) => c.method === 'PUT' && /\/products\/111\.json/.test(c.url))!;
+      expect(put.body.product).not.toHaveProperty('tags');
+      expect(result.warnings.join(' ')).toMatch(/Tags not updated on Shopify/);
+    });
+
+    it('the tags are read BEFORE the PUT', async () => {
+      installFetch('x'); liveTags = ['A'];
+      await service.updateProduct(tagged, false);
+      const readAt = calls.findIndex((c) => c.url.includes('/graphql.json') && c.body.query.includes('ProductTags'));
+      const putAt = calls.findIndex((c) => c.method === 'PUT');
+      expect(readAt).toBeGreaterThanOrEqual(0);
+      expect(readAt).toBeLessThan(putAt);
+    });
+
+    it('create (publishProduct) does not read live tags: there is no Shopify product yet', async () => {
+      installFetch('smoke-rise-men-unbroken-tee-black');
+      await service.publishProduct({ ...baseProduct, tags: 'Boys' }, false);
+      expect(calls.some((c) => c.url.includes('/graphql.json') && c.body.query?.includes('ProductTags'))).toBe(false);
+    });
   });
 
   // Speedy, 2026-12-09: an ACTIVE product must stay live through

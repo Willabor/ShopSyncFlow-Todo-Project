@@ -106,3 +106,22 @@ export function buildVariantWeight(
 export function shopifyProductTypeOf(p: { productType?: string | null; category?: string | null }): string {
   return (p.productType ?? "").trim() || (p.category ?? "").trim();
 }
+
+/**
+ * Tags on UPDATE (Speedy, 2026-12-09). The REST PUT replaces Shopify's whole
+ * tag list, and our DB copy can be stale (a tag added in Shopify after the last
+ * sync was wiped). Now: Shopify's live tags first, then ours that are missing
+ * (case-insensitive, Shopify treats tags that way). Nothing live is dropped -
+ * removing a tag on Shopify is done in Shopify, not by an update from here.
+ */
+export function mergeLiveTags(liveTags: string[], localTags: string | undefined): string | undefined {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const t of [...liveTags, ...(localTags ? localTags.split(",") : [])]) {
+    const tag = t.trim();
+    if (!tag || seen.has(tag.toLowerCase())) continue;
+    seen.add(tag.toLowerCase());
+    out.push(tag);
+  }
+  return out.length > 0 ? out.join(", ") : undefined;
+}
