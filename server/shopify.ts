@@ -3,6 +3,7 @@ import { createAdminApiClient } from "@shopify/admin-api-client";
 import { storage } from "./storage";
 import type { Product, ShopifyStore } from "@shared/schema";
 import { descriptionMayHaveChart, hasSizeChartBlock, stripSizeChartBlock } from "./services/size-chart-rules";
+import { shopifyProductTypeOf } from "./services/shopify-publish-mapping";
 
 // Helper function to verify webhook HMAC (Shopify sends base64 digest only)
 function verifyWebhookSignature(rawBody: string | Buffer, signature: string, secret: string): boolean {
@@ -170,7 +171,7 @@ export class ShopifyService {
       let descriptionHtml = product.description || "";
       if (hasSizeChartBlock(descriptionHtml)) {
         const decision = await descriptionMayHaveChart(
-          { vendor: product.vendor, productType: product.category, title: product.title },
+          { vendor: product.vendor, productType: shopifyProductTypeOf(product), title: product.title },
           async (query, variables) => {
             const r: any = await client.request(query, { variables });
             if (r?.errors) throw new Error(`GraphQL errors: ${JSON.stringify(r.errors).slice(0, 200)}`);
@@ -184,7 +185,7 @@ export class ShopifyService {
         title: product.title,
         descriptionHtml,
         vendor: product.vendor,
-        productType: product.category || "", // Internal category as product_type
+        productType: shopifyProductTypeOf(product), // our product type; category only as fallback
         status: "ACTIVE",
       };
 

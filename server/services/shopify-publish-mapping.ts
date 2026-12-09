@@ -97,3 +97,12 @@ export function buildVariantWeight(
   if (!mapped) return {};
   return { weight: parsed, weight_unit: mapped };
 }
+
+/**
+ * product_type for Shopify: our product type, never the Google / Content Studio
+ * category. The category column only as a fallback when no product type is set
+ * (Speedy, 2026-12-09: the task-publish path sent category "Jeans").
+ */
+export function shopifyProductTypeOf(p: { productType?: string | null; category?: string | null }): string {
+  return (p.productType ?? "").trim() || (p.category ?? "").trim();
+}

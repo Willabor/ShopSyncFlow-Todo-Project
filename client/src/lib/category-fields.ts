@@ -16,3 +16,16 @@ export function shopifyCategoryFieldsFrom(
   if (category?.path) fields.shopifyCategoryPath = category.path;
   return fields;
 }
+
+/**
+ * Our own category column on a Content Studio save (Speedy, 2026-12-09): Content
+ * Studio never changes a saved category (it is the house type, e.g.
+ * "Boys-Bottoms-Jeans", used by sale and collection rules). The Google category
+ * goes only to googleCategory. An update sends no category; a NEW product gets
+ * the category detected from the order file, never the Google name.
+ */
+export function ourCategoryForSave(isUpdate: boolean, detectedCategory?: string | null): { category?: string } {
+  if (isUpdate) return {};
+  const c = (detectedCategory ?? "").trim();
+  return c ? { category: c } : {};
+}

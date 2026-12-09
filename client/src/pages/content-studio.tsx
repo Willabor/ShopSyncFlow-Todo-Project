@@ -20,7 +20,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useYoastAnalysis } from "@/hooks/useYoastAnalysis";
 import { KeywordResearchPanel } from "@/components/keyword-research-panel";
 import { GoogleCategoryModal, type GoogleCategory } from "@/components/google-category-modal";
-import { shopifyCategoryFieldsFrom } from "@/lib/category-fields";
+import { shopifyCategoryFieldsFrom, ourCategoryForSave } from "@/lib/category-fields";
 import { VendorSelect } from "@/components/vendor-select";
 import { BrandWebsiteModal } from "@/components/brand-website-modal";
 import { EnrichedDataDisplay } from "@/components/enriched-data-display";
@@ -455,7 +455,8 @@ function ProductEditor({ product, originalProductId, manualSourceData }: { produ
       description: generatedDescription || null,
       sku: product.skus[0] || null, // Use first SKU from array
       price: product.wholesalePrice?.toString() || product.msrp?.toString() || null,
-      category: googleCategory?.name || product.category || null,
+      // Never our saved category / product type (Speedy): the Google category stays in googleCategory
+      ...ourCategoryForSave(!!originalProductId, product.category),
 
       // Product identification
       styleNumber: product.styleNumber || null, // Top-level styleNumber column
@@ -982,7 +983,8 @@ function ProductEditor({ product, originalProductId, manualSourceData }: { produ
             { key: 'metaTitle', current: comparisonData.current.metaTitle, new: comparisonData.new.metaTitle },
             { key: 'metaDescription', current: comparisonData.current.metaDescription, new: comparisonData.new.metaDescription },
             { key: 'focusKeyword', current: comparisonData.current.focusKeyword, new: comparisonData.new.focusKeyword },
-            { key: 'category', current: comparisonData.current.category, new: comparisonData.new.category },
+            // category is not sent on update, so it never shows as a change
+            ...(comparisonData.new.category !== undefined ? [{ key: 'category', current: comparisonData.current.category, new: comparisonData.new.category }] : []),
             { key: 'vendor', current: comparisonData.current.vendor, new: comparisonData.new.vendor },
             { key: 'styleNumber', current: comparisonData.current.styleNumber, new: comparisonData.new.styleNumber }
           ];
@@ -1067,12 +1069,14 @@ function ProductEditor({ product, originalProductId, manualSourceData }: { produ
                   changed={comparisonData.current.focusKeyword !== comparisonData.new.focusKeyword}
                 />
 
-                <ComparisonCard
-                  label="Category"
-                  currentValue={comparisonData.current.category}
-                  newValue={comparisonData.new.category}
-                  changed={comparisonData.current.category !== comparisonData.new.category}
-                />
+                {comparisonData.new.category !== undefined && (
+                  <ComparisonCard
+                    label="Category"
+                    currentValue={comparisonData.current.category}
+                    newValue={comparisonData.new.category}
+                    changed={comparisonData.current.category !== comparisonData.new.category}
+                  />
+                )}
 
                 <ComparisonCard
                   label="Vendor"
