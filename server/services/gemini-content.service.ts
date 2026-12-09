@@ -1482,6 +1482,24 @@ export interface GenerateKeywordVariationsParams {
  *
  * Returns exactly 10 keyword variations optimized for authorized retailer SEO
  */
+/**
+ * Clean the AI's keyword list: unique, never only the brand (or brand + "s"),
+ * at most 10. Branded and non-brand terms are both kept.
+ */
+export function filterKeywordVariations(keywords: string[], brand: string): string[] {
+  const norm = (s: string) => s.toLowerCase().replace(/['’]/g, '').replace(/\s+/g, ' ').trim();
+  const brandNorm = norm(brand);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const kw of keywords) {
+    const n = norm(kw);
+    if (!n || n === brandNorm || n === `${brandNorm}s` || seen.has(n)) continue;
+    seen.add(n);
+    out.push(kw.trim());
+  }
+  return out.slice(0, 10);
+}
+
 export async function generateKeywordVariationsForTrends(params: GenerateKeywordVariationsParams): Promise<string[]> {
   if (!genAI) {
     throw new Error('Gemini API not initialized. Please set GEMINI_API_KEY in environment.');
@@ -1534,16 +1552,17 @@ ${params.description ? `- Description: ${params.description}` : ''}
 2. Brand + Specific Product Name (e.g., "EPTM Freeway Pants") - if product has unique name
 3. Brand + Gender + Product Type (e.g., "EPTM Men's Cargo Pants")
 4. Brand + Style + Product Type (e.g., "EPTM Baggy Cargo Pants")
-5. Brand alone (e.g., "EPTM") - ONLY 1 keyword for baseline testing
+5. Gender + Style + Product Type WITHOUT the brand (e.g., "Men's Baggy Cargo Pants") - 3 to 4 of the 10
+6. NEVER the brand alone (e.g., "EPTM"): Keyword Planner folds short brand words into other words, so its volume is not ours
 
 **CRITICAL REQUIREMENTS**:
-1. **BRAND MANDATORY**: ALL 10 keywords MUST include the brand name "${params.brand}"
+1. **BRAND IN 6-7 OF 10**: 6 or 7 keywords include the brand name "${params.brand}"; 3 or 4 are non-brand "gender + style + product type" terms
 2. **PRIORITIZE 3-4 WORD KEYWORDS**: At least 7 out of 10 keywords should be 3-4 words (long-tail)
 3. **NATURAL SEARCH PATTERNS**: Use real searches people would type (not SEO jargon)
 4. **NO COLOR IN KEYWORDS**: Don't include color unless it's a signature/iconic colorway
 5. **PRODUCT TYPE SINGULAR**: Use "Hoodie" not "Hoodies", "Pant" not "Pants" (sounds more natural)
 
-Generate EXACTLY 10 unique branded keyword variations that we'll test with Google Trends API to find the highest search volume.
+Every keyword MUST name the product type (e.g. jeans, hoodie, tee). Generate EXACTLY 10 unique keyword variations that we'll test with Google Keyword Planner to find the highest search volume.
 
 Return ONLY the 10 keywords, one per line, numbered 1-10. No explanations, no extra text.
 
@@ -1591,47 +1610,10 @@ Now generate 10 keywords for the product above:`;
       throw new Error('No keyword variations generated.');
     }
 
-    // Verify all keywords contain the brand
-    const brandLower = params.brand.toLowerCase();
-    const validKeywords = keywords.filter(kw => kw.toLowerCase().includes(brandLower));
-
-    if (validKeywords.length < keywords.length) {
-      console.warn(`⚠️  Some keywords missing brand name, filtered from ${keywords.length} to ${validKeywords.length}`);
-    }
-
-    // ALWAYS include the bare brand name(s) as first keywords (highest search volume potential)
-    const finalKeywords = [params.brand];
-
-    // Also include shortened brand name if brand contains common product line suffixes
-    // e.g., "Hasta Muerte Elite" -> also test "Hasta Muerte"
-    const productLineSuffixes = ['elite', 'premium', 'signature', 'collection', 'essentials', 'pro', 'sport', 'performance'];
-    const brandWords = params.brand.toLowerCase().split(/\s+/);
-
-    if (brandWords.length > 1) {
-      const lastWord = brandWords[brandWords.length - 1];
-      if (productLineSuffixes.includes(lastWord)) {
-        const shortenedBrand = brandWords.slice(0, -1).join(' ');
-        // Add shortened brand with original casing
-        const originalWords = params.brand.split(/\s+/);
-        const shortenedBrandOriginal = originalWords.slice(0, -1).join(' ');
-        finalKeywords.push(shortenedBrandOriginal);
-      }
-    }
-
-    // Add Gemini-generated variations (excluding duplicates of brand names)
-    const brandNamesLower = finalKeywords.map(b => b.toLowerCase().trim());
-    const uniqueKeywords = validKeywords.filter(kw =>
-      !brandNamesLower.includes(kw.toLowerCase().trim())
-    );
-    finalKeywords.push(...uniqueKeywords);
-
-    // If we don't have enough, pad with basic variations
-    while (finalKeywords.length < 10) {
-      const categoryTerm = params.googleCategory?.name || params.category || params.productName;
-      finalKeywords.push(`${params.brand} ${categoryTerm}`);
-    }
-
-    return finalKeywords.slice(0, 10);
+    // Keep branded AND non-brand terms (C7), but drop anything that is only the
+    // brand name: Planner folds short brand words into other words (thrds -> threads),
+    // so a bare brand's volume is not ours (C6, Gamal #1825).
+    return filterKeywordVariations(keywords, params.brand);
   } catch (error: any) {
     throw handleGeminiError(error, 'generate keyword variations');
   }

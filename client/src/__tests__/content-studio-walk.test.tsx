@@ -179,3 +179,16 @@ describe("C8 + C9 KeywordResearchPanel", () => {
     expect(screen.queryByText(/Search Interest: 0%/)).not.toBeInTheDocument();
   });
 });
+
+describe("C6 excluded keywords are explained", () => {
+  it("labels each reason; usable keywords get no label", async () => {
+    const { excludedLabel } = await import("@/components/keyword-research-panel");
+    expect(excludedLabel({ excluded: "bare-brand" })).toBe("Not used: brand name only");
+    expect(excludedLabel({ excluded: "merged-variant", mergedWith: "threads" })).toBe('Not used: Google counts it as "threads"');
+    expect(excludedLabel({ excluded: "other-division" })).toBe("Not used: other division");
+    expect(excludedLabel({})).toBeNull();
+  });
+  it("Ads 'no data' (monthlySearches null) is shown as unknown", () => {
+    expect(variationValueLabel({ relativeInterest: 0, monthlySearches: null, noData: true })).toBe("No data (unknown, not 0)");
+  });
+});

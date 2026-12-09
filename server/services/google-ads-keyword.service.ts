@@ -14,6 +14,7 @@
 import { GoogleAdsApi, Customer } from 'google-ads-api';
 import * as geminiService from './gemini-content.service';
 import { storage } from '../storage';
+import { chooseFocusKeyword, genericSeeds, productDivision, productTypeWords, type ScoredKeyword } from './keyword-selection';
 
 // Client credentials from environment (these don't change)
 const clientConfig = {
@@ -84,13 +85,17 @@ export interface KeywordMetrics {
   lowTopPageBid: number; // In micros (1,000,000 = $1)
   highTopPageBid: number;
   keywordType?: 'short-tail' | 'long-tail' | 'ultra-long-tail'; // Keyword length classification
+  /** Planner returned no volume for this keyword: UNKNOWN, not 0 (monthlySearches is then 0) */
+  noData?: boolean;
 }
 
 export interface KeywordSuggestion {
   original: string;
-  variations: KeywordMetrics[];
+  variations: ScoredKeyword[];
   recommended: string;
-  recommendedScore: number; // Monthly search volume
+  recommendedScore: number | null; // Monthly search volume; null = no data
+  confidence: 'high' | 'medium' | 'low';
+  reason: string;
 }
 
 /**
@@ -150,6 +155,7 @@ export function parseKeywordIdeas(response: unknown): KeywordMetrics[] {
     return {
       keyword,
       monthlySearches: toNumber(m.avg_monthly_searches),
+      noData: m.avg_monthly_searches == null,
       competition: toCompetition(m.competition),
       competitionIndex: toNumber(m.competition_index),
       lowTopPageBid: toNumber(m.low_top_of_page_bid_micros),
@@ -268,16 +274,25 @@ export async function compareKeywordVariations(
     variations = generateFallbackVariations(productName, brand, category);
   }
 
+  // Non-brand terms built from the product name ("boys jeans", "stacked jeans"),
+  // so a branded long-tail with 0 searches is not the only thing tested (C7).
+  const colorWords = productContext?.color ? productContext.color.split(/[\s/]+/) : [];
+  const seeds = Array.from(new Set([...variations, ...genericSeeds(productName, brand, colorWords)]));
+
   // Get real search volumes from Google Ads API - MULTI-TENANT
-  const metrics = await getKeywordMetrics(tenantId, variations);
+  const metrics = await getKeywordMetrics(tenantId, seeds);
 
-  // Sort by monthly searches (highest first)
-  const sortedMetrics = metrics.sort((a, b) => b.monthlySearches - a.monthlySearches);
+  // Only the tested keywords are candidates; Planner's extra ideas are used only to
+  // spot folded close variants (thrds = threads). Rules: see keyword-selection.ts (C6).
+  const choice = chooseFocusKeyword(seeds, metrics, {
+    brand,
+    typeWords: productTypeWords(productName, category, googleCategory?.name),
+    division: productDivision(productName, googleCategory?.gender),
+  });
 
-  const recommended = sortedMetrics[0]?.keyword || variations[0];
-  const recommendedScore = sortedMetrics[0]?.monthlySearches || 0;
-
-  console.log(`✓ Top keyword: "${recommended}" with ${recommendedScore.toLocaleString()} monthly searches`);
+  console.log(
+    `✓ Focus keyword: "${choice.recommended}" (${choice.recommendedScore === null ? 'no data' : choice.recommendedScore.toLocaleString() + ' monthly searches'}, ${choice.confidence})`,
+  );
 
   return {
     original: category
@@ -285,9 +300,11 @@ export async function compareKeywordVariations(
       : brand
         ? `${brand} ${productName}`
         : productName,
-    variations: sortedMetrics,
-    recommended,
-    recommendedScore,
+    variations: choice.variations,
+    recommended: choice.recommended,
+    recommendedScore: choice.recommendedScore,
+    confidence: choice.confidence,
+    reason: choice.reason,
   };
 }
 
@@ -345,27 +362,15 @@ export async function suggestFocusKeyword(
       productContext
     );
 
-    // Determine confidence based on search volume
-    let confidence: 'high' | 'medium' | 'low' = 'low';
-    if (comparison.recommendedScore >= 10000) {
-      confidence = 'high';
-    } else if (comparison.recommendedScore >= 1000) {
-      confidence = 'medium';
-    }
-
-    // Build reasoning
-    let reasoning = '';
-    if (comparison.recommendedScore > 0) {
-      const topKeyword = comparison.variations[0];
-      reasoning = `Based on Google Keyword Planner data, "${comparison.recommended}" has ${comparison.recommendedScore.toLocaleString()} monthly searches (highest among ${comparison.variations.length} branded variations tested). Competition level: ${topKeyword.competition}. As an authorized retailer, branded keywords deliver higher conversion rates and better ROI.`;
-    } else {
-      reasoning = `Based on industry best practices for authorized retailers. Branded keywords (Brand + Product/Category) drive higher purchase intent and better conversion rates. Search volume data unavailable.`;
-    }
+    const reasoning =
+      comparison.recommendedScore !== null
+        ? `Google Keyword Planner: "${comparison.recommended}" has ${comparison.recommendedScore.toLocaleString()} monthly searches. ${comparison.reason}`
+        : comparison.reason;
 
     return {
       focusKeyword: comparison.recommended,
-      confidence,
-      reasoning
+      confidence: comparison.confidence,
+      reasoning,
     };
 
   } catch (error: any) {

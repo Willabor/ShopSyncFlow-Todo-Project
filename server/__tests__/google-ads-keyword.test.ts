@@ -30,6 +30,7 @@ describe('parseKeywordIdeas', () => {
       {
         keyword: 'slim fit jeans',
         monthlySearches: 12100,
+        noData: false,
         competition: 'HIGH',
         competitionIndex: 87,
         lowTopPageBid: 450000,
@@ -90,5 +91,19 @@ describe('parseKeywordIdeas', () => {
     expect(parseKeywordIdeas({})).toEqual([]);
     expect(parseKeywordIdeas({ results: null })).toEqual([]);
     expect(parseKeywordIdeas(undefined)).toEqual([]);
+  });
+});
+
+describe('parseKeywordIdeas noData (C6)', () => {
+  it('marks a missing avg_monthly_searches as noData, a real 0 as known', () => {
+    const [a, b] = parseKeywordIdeas({
+      results: [
+        { text: 'boys stacked jeans', keyword_idea_metrics: { competition: 2 } },
+        { text: 'thrds jeans', keyword_idea_metrics: { avg_monthly_searches: 0 } },
+      ],
+    });
+    expect(a.noData).toBe(true);
+    expect(b.noData).toBe(false);
+    expect(b.monthlySearches).toBe(0);
   });
 });

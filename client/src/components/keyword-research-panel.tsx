@@ -17,19 +17,32 @@ import { useToast } from "@/hooks/use-toast";
 interface KeywordComparison {
   keyword: string;
   relativeInterest: number; // For Google Trends (0-100%)
-  monthlySearches?: number; // For Google Ads API (actual monthly searches)
+  monthlySearches?: number | null; // For Google Ads API (actual monthly searches); null = no data
   competition?: 'LOW' | 'MEDIUM' | 'HIGH' | 'UNSPECIFIED'; // Google Ads competition level
   competitionIndex?: number; // 0-100 competition index
   isHighest: boolean;
   keywordType?: 'short-tail' | 'long-tail' | 'ultra-long-tail'; // Keyword length classification
   noData?: boolean; // true = the source gave no number: UNKNOWN, never show it as 0
+  excluded?: 'bare-brand' | 'no-product-type' | 'other-division' | 'merged-variant';
+  mergedWith?: string;
+}
+
+/** Why a tested keyword cannot be the focus keyword (null = it can). */
+export function excludedLabel(v: { excluded?: KeywordComparison['excluded']; mergedWith?: string }): string | null {
+  switch (v.excluded) {
+    case 'bare-brand': return 'Not used: brand name only';
+    case 'no-product-type': return 'Not used: no product type';
+    case 'other-division': return 'Not used: other division';
+    case 'merged-variant': return `Not used: Google counts it as "${v.mergedWith}"`;
+    default: return null;
+  }
 }
 
 interface KeywordSuggestion {
   original: string;
   variations: KeywordComparison[];
   recommended: string;
-  recommendedScore: number;
+  recommendedScore: number | null;
   trendsUnavailable?: boolean;
   warning?: string;
 }
@@ -457,6 +470,11 @@ export function KeywordResearchPanel({
                         >
                           {lengthBadge.label}
                         </Badge>
+                        {excludedLabel(variation) && (
+                          <Badge variant="outline" className="text-xs bg-gray-100 text-gray-700 border-gray-300">
+                            {excludedLabel(variation)}
+                          </Badge>
+                        )}
                         {variation.competition && variation.competition !== 'UNSPECIFIED' && (
                           <Badge
                             variant="outline"
@@ -521,7 +539,11 @@ export function KeywordResearchPanel({
               <p className="text-sm text-muted-foreground">
                 Analyzed {compareMutation.data.variations.length} variations.
                 Top result: <span className="font-semibold text-foreground">{compareMutation.data.recommended}</span>
-                {compareMutation.data.trendsUnavailable ? ' (no data)' : ` (${compareMutation.data.recommendedScore}% interest)`}
+                {compareMutation.data.trendsUnavailable || compareMutation.data.recommendedScore === null
+                  ? ' (no data)'
+                  : compareMutation.data.variations.some((v) => typeof v.monthlySearches === 'number')
+                    ? ` (${compareMutation.data.recommendedScore.toLocaleString()} searches/month)`
+                    : ` (${compareMutation.data.recommendedScore}% interest)`}
               </p>
             </div>
           )}

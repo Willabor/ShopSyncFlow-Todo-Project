@@ -809,14 +809,18 @@ Return ONLY the alt text, nothing else. Make it descriptive and include the prod
             { description, material, color }
           );
 
-          // Transform Google Ads data to frontend format
-          const maxSearches = Math.max(...comparison.variations.map(v => v.monthlySearches), 1);
+          // Transform Google Ads data to frontend format. "No data" goes out as
+          // monthlySearches null + noData, never as 0 (C6, Gamal's rule b).
+          const maxSearches = Math.max(...comparison.variations.filter(v => !v.noData).map(v => v.monthlySearches), 1);
           const transformedVariations = comparison.variations.map(v => ({
             keyword: v.keyword,
-            monthlySearches: v.monthlySearches,
+            monthlySearches: v.noData ? null : v.monthlySearches,
+            noData: v.noData,
+            excluded: v.excluded,
+            mergedWith: v.mergedWith,
             competition: v.competition,
             competitionIndex: v.competitionIndex,
-            relativeInterest: Math.round((v.monthlySearches / maxSearches) * 100),
+            relativeInterest: v.noData ? 0 : Math.round((v.monthlySearches / maxSearches) * 100),
             isHighest: v.keyword === comparison.recommended
           }));
 
