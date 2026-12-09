@@ -3,6 +3,8 @@
  * are mocked: nothing here talks to Shopify or the database.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { ourCategoryForSave, statusFieldsForSave } from '../../client/src/lib/category-fields';
+import { publishAsActiveFor } from '../../client/src/lib/publish-status';
 
 const storageMock = vi.hoisted(() => ({
   getProductVariants: vi.fn(),
@@ -161,6 +163,41 @@ describe('ShopifyPublishService', () => {
     installFetch('smoke-rise-men-unbroken-tee-black-1');
     await service.publishProduct({ ...baseProduct, tenantId: 't1' }, false);
     expect(storageMock.updateProduct).toHaveBeenCalledWith('t1', 'p1', { handle: 'smoke-rise-men-unbroken-tee-black-1' });
+  });
+
+  // Speedy, 2026-12-09: an ACTIVE product must stay live through
+  // "Content Studio save -> Publish / Update" (1882eb7 + #2 together).
+  describe('ACTIVE linked product: Content Studio save, then Publish', () => {
+    const saved = { ...seoProduct, status: 'active', publishStatus: 'published' };
+    const putStatus = () => calls.find((c) => c.method === 'PUT' && /\/products\/111\.json/.test(c.url))!.body.product.status;
+
+    it('the save keeps status/publishStatus, and BOTH publish buttons send status active', async () => {
+      // What Content Studio's PATCH now sends on an update (no status, no category)
+      const patch = { title: 'Smoke Rise Men Unbroken Tee - Black', ...ourCategoryForSave(true, 'T-Shirts'), ...statusFieldsForSave(true) };
+      const afterSave = { ...saved, ...patch };
+      expect(afterSave.status).toBe('active');
+      expect(afterSave.publishStatus).toBe('published');
+
+      // Product Edit: publishAsActive = (form status === 'active')  (product-edit.tsx)
+      installFetch('x');
+      await service.updateProduct(afterSave, afterSave.status === 'active');
+      expect(putStatus()).toBe('active');
+
+      // Products list Update / Retry: publishAsActiveFor (#2)
+      installFetch('x');
+      await service.updateProduct(afterSave, publishAsActiveFor(afterSave));
+      expect(putStatus()).toBe('active');
+    });
+
+    it('control - the LIVE behaviour: fixed local_draft values would send draft (this is the bug)', async () => {
+      const liveSave = { ...saved, status: 'local_draft', publishStatus: 'not_published' };
+      installFetch('x');
+      await service.updateProduct(liveSave, liveSave.status === 'active');
+      expect(putStatus()).toBe('draft');
+      installFetch('x');
+      await service.updateProduct(liveSave, publishAsActiveFor(liveSave));
+      expect(putStatus()).toBe('draft');
+    });
   });
 
   it('#7: update never sends a handle (live URLs are not renamed)', async () => {
