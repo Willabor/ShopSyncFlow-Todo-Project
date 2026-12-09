@@ -39,6 +39,8 @@ services:
       - OPENROUTER_DEFAULT_MODEL=${OPENROUTER_DEFAULT_MODEL:-moonshotai/kimi-k2.5}
       - OPENAI_BACKUP_API_KEY=${OPENAI_BACKUP_API_KEY}
       - OPENAI_BACKUP_MODEL=${OPENAI_BACKUP_MODEL:-gpt-6-luna}
+      - SIZE_CHART_RULES_SOURCE=${SIZE_CHART_RULES_SOURCE:-shopify}
+      - SIZE_CHART_RULES_FILE=${SIZE_CHART_RULES_FILE:-}
       # Email Configuration (SMTP)
       - SMTP_HOST=${SMTP_HOST:-smtp.gmail.com}
       - SMTP_PORT=${SMTP_PORT:-587}

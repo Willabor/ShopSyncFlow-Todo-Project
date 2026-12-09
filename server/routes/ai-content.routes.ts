@@ -8,6 +8,17 @@ import * as yoastAnalysisService from "../services/yoast-analysis.service.js";
 import * as bulletPointGenerator from "../services/bullet-point-generator.service.js";
 import { geminiModel } from "../services/ai/gemini-model.js";
 import { callBackupText, callBackupVision, isGeminiQuotaError, verifyBackup } from "../utils/ai-backup.js";
+import { descriptionMayHaveChart, SIZE_CHART_NOTICE } from "../services/size-chart-rules.js";
+
+/** Shopify GraphQL for the size_chart_rule read; null if Shopify is not configured (= rules unreadable). */
+async function sizeChartRulesGql() {
+  try {
+    const { shopifyPublishService } = await import("../services/shopify-publish.service.js");
+    return (query: string, variables: Record<string, any>) => shopifyPublishService.shopifyGraphQL(query, variables);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Backup AI when Gemini hits a quota / rate limit / overload: OpenAI
@@ -247,6 +258,7 @@ export function registerAiContentRoutes(
     const tenantId = getTenantId(req);
     let brandData: any = null;
     let sizeData: any = null;
+    let sizeChartNotice: string | undefined; // shown in Content Studio when the chart was left out
     try {
       // MULTI-TENANT: Get tenant ID from authenticated user
       if (!tenantId) {
@@ -398,6 +410,24 @@ export function registerAiContentRoutes(
         }
       }
 
+      // Size-guide drawer rule (Willabor 2026-12-08): when the store's drawer shows the
+      // brand chart, the description gets no chart block of its own. The Shopify
+      // type is not chosen yet here, so type conditions count as met (fail-closed);
+      // the exact match runs again when the product goes to Shopify.
+      if (sizeData?.sizeChartTable || sizeData?.sizeChartUrl) {
+        const decision = await descriptionMayHaveChart(
+          { vendor: brandData?.name || req.body.brand || null, title: req.body.productName || req.body.selectedTitle || null },
+          await sizeChartRulesGql(),
+          { typeKnown: false },
+        );
+        if (!decision.allowed) {
+          console.log(`📏 Size chart block left out (${decision.reason}): the size-guide drawer covers this product`);
+          delete sizeData.sizeChartTable;
+          delete sizeData.sizeChartUrl;
+          sizeChartNotice = SIZE_CHART_NOTICE[decision.reason as keyof typeof SIZE_CHART_NOTICE];
+        }
+      }
+
       // Add size data and brand data to params
       const params = {
         ...req.body,
@@ -417,7 +447,7 @@ export function registerAiContentRoutes(
       });
 
       const descriptions = await geminiService.generateProductDescriptions(params);
-      res.json({ description: descriptions[0], provider: 'gemini' });
+      res.json({ description: descriptions[0], provider: 'gemini', sizeChartNotice });
     } catch (error: any) {
       console.error('Error generating description:', error.message);
 
@@ -427,7 +457,7 @@ export function registerAiContentRoutes(
           console.log(`🔄 ${reason}, attempting the OpenAI backup for description...`);
           verifyBackup(reason);
           const description = await generateDescriptionWithBackup({ ...req.body, brandData, sizeData });
-          return res.json({ description, provider: 'openai', fallback: true });
+          return res.json({ description, provider: 'openai', fallback: true, sizeChartNotice });
         } catch (fallbackErr: any) {
           console.error('OpenAI backup description failed:', fallbackErr.message);
           return res.status(500).json({ message: fallbackErr.message || 'Both Gemini and the OpenAI backup failed' });

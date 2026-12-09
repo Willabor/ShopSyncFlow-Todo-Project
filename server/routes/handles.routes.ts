@@ -52,6 +52,7 @@ export function registerHandleRoutes(
       try {
         let shopifyProductId: string;
         let shopifyAdminUrl: string;
+        let sizeChartNotice: string | undefined;
 
         if (isUpdate) {
           // UPDATE existing Shopify product
@@ -63,6 +64,7 @@ export function registerHandleRoutes(
             );
             shopifyProductId = updateResult.shopifyProductId;
             shopifyAdminUrl = updateResult.shopifyAdminUrl;
+            sizeChartNotice = updateResult.sizeChartNotice;
           } catch (updateError: any) {
             // If Shopify returns 404, product was deleted externally - clear IDs and create fresh
             if (updateError.message?.includes('404') || updateError.message?.includes('Not Found')) {
@@ -88,6 +90,7 @@ export function registerHandleRoutes(
               );
               shopifyProductId = createResult.shopifyProductId;
               shopifyAdminUrl = createResult.shopifyAdminUrl;
+              sizeChartNotice = createResult.sizeChartNotice;
             } else {
               throw updateError;
             }
@@ -101,6 +104,7 @@ export function registerHandleRoutes(
           );
           shopifyProductId = createResult.shopifyProductId;
           shopifyAdminUrl = createResult.shopifyAdminUrl;
+          sizeChartNotice = createResult.sizeChartNotice;
         }
 
         // Update product with Shopify link - MULTI-TENANT
@@ -120,6 +124,7 @@ export function registerHandleRoutes(
             ? `Product updated on Shopify as ${publishAsActive ? 'active' : 'draft'}`
             : `Product published to Shopify as ${publishAsActive ? 'active' : 'draft'}`,
           isUpdate,
+          sizeChartNotice,
         });
       } catch (publishError: any) {
         // Update status to "failed" with error message - MULTI-TENANT

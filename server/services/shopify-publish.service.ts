@@ -21,6 +21,7 @@ import { eq, and, inArray, sql, isNotNull } from "drizzle-orm";
 import * as fs from "fs";
 import * as path from "path";
 import { compareSizes, normalizeSize, normalizeOptionValues } from "../../shared/size-utils";
+import { descriptionMayHaveChart, hasSizeChartBlock, stripSizeChartBlock, SIZE_CHART_NOTICE } from "./size-chart-rules";
 
 interface ShopifyProductInput {
   title: string;
@@ -139,6 +140,38 @@ export class ShopifyPublishService {
     }
 
     return result.data as T;
+  }
+
+  /** Admin GraphQL, for callers outside this service (size_chart_rule read). */
+  shopifyGraphQL<T = any>(query: string, variables: Record<string, any>): Promise<T> {
+    return this.makeGraphQLRequest<T>(query, variables);
+  }
+
+  /**
+   * The description as it goes to Shopify. If a size-guide drawer rule matches
+   * the product (or the rules cannot be read), ShopSyncFlow's own "View Size
+   * Chart" block is removed, so a stale app copy never puts a second chart
+   * back on the page (Willabor 2026-12-08). The rules are read only when the
+   * description has the block.
+   */
+  async descriptionForShopify(product: Pick<Product, "description" | "vendor" | "title">, productType: string | null | undefined): Promise<string> {
+    return (await this.descriptionForShopifyWithNotice(product, productType)).html;
+  }
+
+  /** As descriptionForShopify, plus the notice to show in the app when the chart was left out. */
+  async descriptionForShopifyWithNotice(
+    product: Pick<Product, "description" | "vendor" | "title">,
+    productType: string | null | undefined,
+  ): Promise<{ html: string; sizeChartNotice?: string }> {
+    const html = product.description || "";
+    if (!hasSizeChartBlock(html)) return { html };
+    const decision = await descriptionMayHaveChart(
+      { vendor: product.vendor, productType, title: product.title },
+      (q, v) => this.makeGraphQLRequest(q, v),
+    );
+    if (decision.allowed) return { html };
+    console.log(`[size-chart] chart block left out of the description (${decision.reason}): ${product.title}`);
+    return { html: stripSizeChartBlock(html), sizeChartNotice: SIZE_CHART_NOTICE[decision.reason as keyof typeof SIZE_CHART_NOTICE] };
   }
 
   /**
@@ -388,7 +421,7 @@ export class ShopifyPublishService {
   async publishProduct(
     product: Product,
     publishAsActive: boolean = false
-  ): Promise<{ shopifyProductId: string; shopifyAdminUrl: string }> {
+  ): Promise<{ shopifyProductId: string; shopifyAdminUrl: string; sizeChartNotice?: string }> {
     try {
       // Check if product already published
       if (product.shopifyProductId) {
@@ -421,9 +454,12 @@ export class ShopifyPublishService {
       }
 
       // Prepare Shopify product data (inventory_quantity set to 0 — per-location handled via GraphQL after create)
+      // Size-guide drawer rule: the stale "View Size Chart" block does not go back
+      const description = await this.descriptionForShopifyWithNotice(product, product.productType);
+
       const shopifyProduct: ShopifyProductInput = {
         title: product.title,
-        body_html: product.description || "",
+        body_html: description.html,
         vendor: product.vendor,
         product_type: product.productType || undefined,
         tags: this.mergeTags(product),
@@ -467,6 +503,7 @@ export class ShopifyPublishService {
       return {
         shopifyProductId,
         shopifyAdminUrl: `https://${this.storeUrl}/admin/products/${numericId}`,
+        sizeChartNotice: description.sizeChartNotice,
       };
     } catch (error) {
       if (error instanceof Error) {
@@ -482,7 +519,7 @@ export class ShopifyPublishService {
   async updateProduct(
     product: Product,
     publishAsActive: boolean = false
-  ): Promise<{ shopifyProductId: string; shopifyAdminUrl: string }> {
+  ): Promise<{ shopifyProductId: string; shopifyAdminUrl: string; sizeChartNotice?: string }> {
     try {
       // Validate product is already published
       if (!product.shopifyProductId) {
@@ -506,9 +543,12 @@ export class ShopifyPublishService {
       }
 
       // Prepare Shopify update payload (inventory_quantity set to 0 — per-location handled via GraphQL)
+      // Size-guide drawer rule: the stale "View Size Chart" block does not go back
+      const description = await this.descriptionForShopifyWithNotice(product, product.productType);
+
       const shopifyProduct: ShopifyProductInput = {
         title: product.title,
-        body_html: product.description || "",
+        body_html: description.html,
         vendor: product.vendor,
         product_type: product.productType || undefined,
         tags: this.mergeTags(product),
@@ -564,6 +604,7 @@ export class ShopifyPublishService {
       return {
         shopifyProductId,
         shopifyAdminUrl: `https://${this.storeUrl}/admin/products/${numericId}`,
+        sizeChartNotice: description.sizeChartNotice,
       };
     } catch (error) {
       if (error instanceof Error) {
