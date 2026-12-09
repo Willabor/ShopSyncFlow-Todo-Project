@@ -4,7 +4,7 @@
  * fetch, storage and db are mocked.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { imageKey, imagesForUpdate, imageIdsByUrl, planUpdateImages, idsInOurList, readShopifyImageIds, IMAGES_NOT_UPDATED_NO_SYNC } from '../services/publish-images';
+import { imageKey, imagesForUpdate, imageIdsByUrl, planUpdateImages, idsInOurList, readShopifyImageIds, isShopifyCdnUrl, IMAGES_NOT_UPDATED_NO_SYNC } from '../services/publish-images';
 import { readFileSync } from 'node:fs';
 
 const storageMock = vi.hoisted(() => ({
@@ -77,6 +77,23 @@ describe('stored-id rule (ChatDev/Speedy #27630-#27641)', () => {
   it('no stored set but every live image is in our list -> nothing to lose, send', () => {
     expect(planUpdateImages(ours, [live[0]], null).send).toBe(true);
   });
+  it('R1: an /uploads/ file is matched by the stored map, so it goes by id (no second attachment)', () => {
+    const upload = '/uploads/products/tee-front.jpg';
+    const { images, keptIds } = imagesForUpdate([{ url: upload, input: { attachment: 'aW1n', alt: 'a' } }],
+      [{ id: 900, src: `${CDN}tee-front_abc.jpg` }], { [upload]: 900 });
+    expect(images).toEqual([{ id: 900, alt: 'a' }]);
+    expect(keptIds.get(upload)).toBe(900);
+  });
+  it('R1: a stored id that is gone from Shopify is not used (falls back to URL / new upload)', () => {
+    const { images } = imagesForUpdate([{ url: '/uploads/x.jpg', input: { attachment: 'eA==' } }], [{ id: 5, src: `${CDN}other.jpg` }], { '/uploads/x.jpg': 900 });
+    expect(images).toEqual([{ attachment: 'eA==' }]);
+  });
+  it('isShopifyCdnUrl: only Shopify-served URLs', () => {
+    expect(isShopifyCdnUrl(img1)).toBe(true);
+    expect(isShopifyCdnUrl('/uploads/a.jpg')).toBe(false);
+    expect(isShopifyCdnUrl('https://brand.example/a.jpg')).toBe(false);
+  });
+
   it('backfill/Sync set = only live ids whose URL is in our list (hand-added stays out)', () => {
     expect(idsInOurList([img1], live)).toEqual([1]);
     expect(readShopifyImageIds({ shopifyImageIds: ['gid://shopify/ProductImage/5', 6] })).toEqual([5, 6]);
@@ -183,6 +200,26 @@ describe('updateProduct (service)', () => {
     expect(storedIdWrites()).toEqual([]);
   });
 
+  it('R1: brand images (Content Studio Replace), two updates = the SAME Shopify images, not re-uploaded', async () => {
+    const front = 'https://brand.example/tee-front.jpg';
+    const brand = 'https://brand.example/tee-back.jpg';
+    // update 1: not on Shopify yet -> sent by src; Shopify gives ids 900, 901
+    liveImages = [];
+    installFetch();
+    const p1 = { ...product, tenantId: 't1', images: [front, brand], metadata: { shopifyImageIds: [] } };
+    await service.updateProduct(p1);
+    expect(put().body.product.images).toEqual([{ src: front, alt: product.title }, { src: brand, alt: product.title }]);
+    const stored = storageMock.updateProduct.mock.calls.at(-1)![2].metadata;
+    expect(stored.shopifyImageIdByUrl).toEqual({ [front]: 900, [brand]: 901 });
+    expect(stored.shopifyImageIds).toEqual([900, 901]);
+    // update 2: Shopify now has them under CDN URLs; we send them by id, nothing uploaded again
+    liveImages = [{ id: 900, src: `${CDN}tee-front_abc.jpg`, position: 1 }, { id: 901, src: `${CDN}tee-back_def.jpg`, position: 2 }];
+    installFetch();
+    const result = await service.updateProduct({ ...p1, metadata: stored });
+    expect(put().body.product.images).toEqual([{ id: 900, alt: product.title }, { id: 901, alt: product.title }]);
+    expect(result.warnings.join(' ')).not.toMatch(/kept|NOT updated/);
+  });
+
   it('live images cannot be read -> no images field (Shopify keeps its own) + a warning', async () => {
     liveImages = null;
     installFetch();
@@ -208,10 +245,12 @@ describe('Sync + backfill (source checks)', () => {
   const bf = readFileSync('server/scripts/backfill-shopify-image-ids.ts', 'utf8');
   it('backfill: dry run by default, one key only, never overwrites an existing set', () => {
     expect(bf).toContain('const apply = args.includes("--apply");');
-    expect(bf).toContain("set metadata = jsonb_set(coalesce(metadata, '{}'::jsonb), '{shopifyImageIds}'");
+    expect(bf).toContain("set metadata = coalesce(metadata, '{}'::jsonb)");
+    expect(bf).toContain("|| jsonb_build_object('shopifyImageIds', ${JSON.stringify(ids)}::jsonb,");
     expect(bf).toContain("and not (coalesce(metadata, '{}'::jsonb) ? 'shopifyImageIds')");
     expect(bf).toContain('if (readShopifyImageIds(r.metadata) !== null) { c.alreadyHasSet++; continue; }');
-    expect(bf).toContain('const ids = idsInOurList(ours, images);');
+    expect(bf).toContain("where tenant_id = ${tenant} order by id");
+    expect(bf).toContain('if ((r.images ?? []).some((u) => !isShopifyCdnUrl(u))) { c.skippedNonShopifyImage++; continue; }');
     expect(bf).not.toMatch(/method:\s*"(PUT|POST|DELETE)"/);
   });
 });

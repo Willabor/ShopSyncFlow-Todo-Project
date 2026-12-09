@@ -18,7 +18,7 @@
 import type { Product } from "@shared/schema";
 import { syncDebugService } from "./sync-debug.service";
 import { imageAltsAfterSync, readImageAlts, sameImageAlts } from "../../shared/image-alts";
-import { numericImageId, readShopifyImageIds } from "./publish-images";
+import { numericImageId, readShopifyImageIds, readShopifyImageIdByUrl } from "./publish-images";
 
 /** Shopify image ids of a synced product (after a Sync our list = Shopify's list); warns past 250. */
 function syncedImageIds(shopifyProduct: { id?: string; images: { edges: Array<{ node: { id?: string } }>; pageInfo?: { hasNextPage: boolean } } }): number[] {
@@ -26,6 +26,16 @@ function syncedImageIds(shopifyProduct: { id?: string; images: { edges: Array<{ 
     console.warn(`[Sync] ${shopifyProduct.id ?? "product"} has more than 250 images; only the first 250 are in the app`);
   }
   return shopifyProduct.images.edges.map((e) => numericImageId(e.node.id)).filter((n): n is number => n !== null);
+}
+
+/** Synced image URL -> Shopify id (after a Sync our list = Shopify's CDN URLs). */
+function syncedImageIdByUrl(shopifyProduct: { images: { edges: Array<{ node: { id?: string; url: string } }> } }): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const { node } of shopifyProduct.images.edges) {
+    const id = numericImageId(node.id);
+    if (id !== null) out[node.url] = id;
+  }
+  return out;
 }
 
 /**
@@ -1145,7 +1155,9 @@ export class ShopifyImportService {
         const imageAltsChanged = !sameImageAlts(readImageAlts(existingProduct.metadata), newImageAlts);
         // Shopify image ids in our list (images-by-id rule): stored or refreshed on every Sync
         const newImageIds = syncedImageIds(shopifyProduct);
-        const imageIdsChanged = JSON.stringify(readShopifyImageIds(existingProduct.metadata)) !== JSON.stringify(newImageIds);
+        const newImageIdByUrl = syncedImageIdByUrl(shopifyProduct);
+        const imageIdsChanged = JSON.stringify(readShopifyImageIds(existingProduct.metadata)) !== JSON.stringify(newImageIds)
+          || JSON.stringify(readShopifyImageIdByUrl(existingProduct.metadata)) !== JSON.stringify(newImageIdByUrl);
 
         // Log product-level changes to changeLog for sync history UI
         if (statusChanged) {
@@ -1307,6 +1319,7 @@ export class ShopifyImportService {
               ...rest,
               ...(Object.keys(newImageAlts).length > 0 ? { imageAlts: newImageAlts } : {}),
               shopifyImageIds: newImageIds,
+              shopifyImageIdByUrl: newImageIdByUrl,
             };
           }
           // ✅ Always update Shopify's updatedAt timestamp on sync
@@ -1419,6 +1432,7 @@ export class ShopifyImportService {
             return Object.keys(alts).length > 0 ? { imageAlts: alts } : {};
           })(),
           shopifyImageIds: syncedImageIds(shopifyProduct),
+          shopifyImageIdByUrl: syncedImageIdByUrl(shopifyProduct),
           shopifyHandle: shopifyProduct.handle,
           shopifyCreatedAt: shopifyProduct.createdAt,
           shopifyUpdatedAt: shopifyProduct.updatedAt,

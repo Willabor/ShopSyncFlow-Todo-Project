@@ -21,12 +21,22 @@ export function imageKey(url: string): string {
   return m ? `${m[1].toLowerCase()}${m[2]}` : noQuery;
 }
 
-/** Images we send: existing ones by id (alt updated), new ones as built. */
-export function imagesForUpdate(entries: ImageEntry[], live: LiveImage[]): { images: ImageInput[]; keptIds: Map<string, number> } {
+/**
+ * Images we send: existing ones by id (alt updated), new ones as built.
+ * Match order (R1): our stored url -> id map first (an upload or a brand URL never
+ * equals Shopify's CDN src), then the URL itself.
+ */
+export function imagesForUpdate(
+  entries: ImageEntry[],
+  live: LiveImage[],
+  idByUrl: Record<string, number> = {},
+): { images: ImageInput[]; keptIds: Map<string, number> } {
   const liveByKey = new Map(live.map((img) => [imageKey(img.src), img.id]));
+  const liveIds = new Set(live.map((img) => img.id));
   const keptIds = new Map<string, number>();
   const images = entries.map(({ url, input }) => {
-    const id = liveByKey.get(imageKey(url));
+    const mapped = idByUrl[url];
+    const id = mapped !== undefined && liveIds.has(mapped) ? mapped : liveByKey.get(imageKey(url));
     if (id === undefined) return input;
     keptIds.set(url, id);
     return input.alt !== undefined ? { id, alt: input.alt } : { id };
@@ -91,6 +101,24 @@ export function readShopifyImageIds(metadata: unknown): number[] | null {
   return raw.map(numericImageId).filter((n): n is number => n !== null);
 }
 
+/** metadata.shopifyImageIdByUrl (our image URL -> Shopify image id); {} when never stored. */
+export function readShopifyImageIdByUrl(metadata: unknown): Record<string, number> {
+  const raw = metadata && typeof metadata === "object" ? (metadata as Record<string, unknown>).shopifyImageIdByUrl : undefined;
+  const out: Record<string, number> = {};
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    for (const [url, id] of Object.entries(raw as Record<string, unknown>)) {
+      const n = numericImageId(id);
+      if (n !== null) out[url] = n;
+    }
+  }
+  return out;
+}
+
+/** A URL Shopify itself serves (so it can match a live src); uploads and brand URLs are not. */
+export function isShopifyCdnUrl(url: string): boolean {
+  return /^(?:https?:)?\/\/(?:cdn\.shopify\.com|[^/]+\.myshopify\.com\/cdn)\//i.test(url.trim());
+}
+
 /** Ids of the live images whose URL is in our list (what the backfill and Sync store). */
 export function idsInOurList(ourUrls: string[], live: LiveImage[]): number[] {
   const ours = new Set(ourUrls.map(imageKey));
@@ -101,8 +129,13 @@ export type UpdateImagePlan =
   | { send: false; reason: "no-sync-record" }
   | { send: true; images: ImageInput[]; keptIds: Map<string, number>; mapEntries: ImageEntry[]; keptOnShopify: number; droppedByUs: number };
 
-export function planUpdateImages(entries: ImageEntry[], live: LiveImage[], storedIds: number[] | null): UpdateImagePlan {
-  const { images, keptIds } = imagesForUpdate(entries, live);
+export function planUpdateImages(
+  entries: ImageEntry[],
+  live: LiveImage[],
+  storedIds: number[] | null,
+  idByUrl: Record<string, number> = {},
+): UpdateImagePlan {
+  const { images, keptIds } = imagesForUpdate(entries, live, idByUrl);
   const usedIds = new Set(keptIds.values());
   const extras = live.filter((img) => !usedIds.has(img.id));
   if (extras.length > 0 && storedIds === null) return { send: false, reason: "no-sync-record" };

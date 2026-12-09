@@ -25,7 +25,7 @@ import { descriptionMayHaveChart, hasSizeChartBlock, stripSizeChartBlock, SIZE_C
 import { buildSeoInput, buildVariantWeight, decideSeoWrite, mergeLiveTags, type ShopifyStatusChange } from "./shopify-publish-mapping";
 import { gateSeoWrite } from "@shared/seo-gate";
 import { readImageAlts, altForImage } from "@shared/image-alts";
-import { imageIdsByUrl, planUpdateImages, readShopifyImageIds, idsInOurList, IMAGES_NOT_UPDATED_NO_SYNC, imagesKeptWarning, type ImageEntry, type LiveImage } from "./publish-images";
+import { imageIdsByUrl, planUpdateImages, readShopifyImageIds, readShopifyImageIdByUrl, IMAGES_NOT_UPDATED_NO_SYNC, imagesKeptWarning, type ImageEntry, type LiveImage } from "./publish-images";
 
 interface ShopifyProductInput {
   title: string;
@@ -590,7 +590,7 @@ export class ShopifyPublishService {
       // with no stored set, no images field at all (B).
       const updateEntries = this.buildImageEntries(product);
       const liveImages = updateEntries.length > 0 ? await this.readLiveImages(numericId) : [];
-      const imagePlan = liveImages === null ? null : planUpdateImages(updateEntries, liveImages, readShopifyImageIds(product.metadata));
+      const imagePlan = liveImages === null ? null : planUpdateImages(updateEntries, liveImages, readShopifyImageIds(product.metadata), readShopifyImageIdByUrl(product.metadata));
       const updateImages = imagePlan && imagePlan.send ? imagePlan : null;
       if (liveImages === null) {
         warnings.push("Images not updated on Shopify: could not read the current images. Shopify's images were kept.");
@@ -1046,18 +1046,27 @@ export class ShopifyPublishService {
     return images;
   }
 
-  /** Shopify ids of OUR images (the product's list) in a PUT/POST response. */
-  private ourImageIds(ours: ImageEntry[], sent: ImageEntry[], keptIds: Map<string, number>, responseImages: LiveImage[]): number[] {
+  /** Our image URL -> Shopify id, for OUR images (the product's list) in a PUT/POST response. */
+  private ourImageIds(ours: ImageEntry[], sent: ImageEntry[], keptIds: Map<string, number>, responseImages: LiveImage[]): Record<string, number> {
     const { ids } = imageIdsByUrl(sent, keptIds, responseImages);
-    return ours.map((e) => ids.get(e.url)).filter((n): n is number => n !== undefined);
+    const out: Record<string, number> = {};
+    for (const e of ours) {
+      const id = ids.get(e.url);
+      if (id !== undefined) out[e.url] = id;
+    }
+    return out;
   }
 
-  /** metadata.shopifyImageIds = ids of our images on Shopify; other metadata keys kept. Failure = log only. */
-  private async storeShopifyImageIds(product: Product, ids: number[]): Promise<void> {
+  /**
+   * metadata.shopifyImageIds (the set) + shopifyImageIdByUrl (R1: an upload or a brand
+   * URL is matched by this map next time, not re-uploaded). Other keys kept. Failure = log only.
+   */
+  private async storeShopifyImageIds(product: Product, idByUrl: Record<string, number>): Promise<void> {
     if (!product.tenantId) return;
     try {
       const meta = product.metadata && typeof product.metadata === "object" ? (product.metadata as Record<string, unknown>) : {};
-      await storage.updateProduct(product.tenantId, product.id, { metadata: { ...meta, shopifyImageIds: ids } } as any);
+      const ids = Array.from(new Set(Object.values(idByUrl)));
+      await storage.updateProduct(product.tenantId, product.id, { metadata: { ...meta, shopifyImageIds: ids, shopifyImageIdByUrl: idByUrl } } as any);
     } catch (err) {
       console.warn(`[Images] could not store shopifyImageIds for ${product.id}:`, err instanceof Error ? err.message : err);
     }
